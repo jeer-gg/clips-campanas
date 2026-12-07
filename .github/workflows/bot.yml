@@ -22,8 +22,8 @@ env:
   TZ: America/Santo_Domingo
   HORA_INICIO: ${{ vars.HORA_INICIO || '10' }}
   HORA_FIN: ${{ vars.HORA_FIN || '22' }}
-  INTERVALO_HORAS: ${{ vars.INTERVALO_HORAS || '3' }}
-  MAX_DIA_CUENTA: ${{ vars.MAX_DIA_CUENTA || '3' }}
+  INTERVALO_HORAS: ${{ vars.INTERVALO_HORAS || '2' }}
+  MAX_DIA_CUENTA: ${{ vars.MAX_DIA_CUENTA || '5' }}
   CLIPS_POR_TURNO: ${{ vars.CLIPS_POR_TURNO || '6' }}
   ACTIVAR_PUBLICACION: ${{ vars.ACTIVAR_PUBLICACION || '0' }}
   MODO_PUBLICACION: ${{ vars.MODO_PUBLICACION || 'auto' }}

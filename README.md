@@ -61,13 +61,13 @@ su propia página de Facebook. El token es el de esa página, sacado con tu app 
 | `ACTIVAR_PUBLICACION` | `0` | `0` = no publica nada (solo busca campañas). `1` = trabaja |
 | `MODO_PUBLICACION` | `auto` | `auto` publica solo. `boton` te manda el clip y se publica cuando tocas "Publicar ahora" |
 | `HORA_INICIO`, `HORA_FIN` | `10`, `22` | Horario de publicación (hora de RD) |
-| `INTERVALO_HORAS` | `3` | Horas entre turnos (más 0-40 min al azar) |
-| `MAX_DIA_CUENTA` | `3` | Clips al día por cuenta |
+| `INTERVALO_HORAS` | `2` | Horas entre turnos (más unos minutos al azar) |
+| `MAX_DIA_CUENTA` | `5` | Clips al día por cuenta (después de la rampa) |
 | `CLIPS_POR_TURNO` | `6` | Tope de clips por turno |
 | `WHISPER_MODELO` | `small` | `base` es más rápido, `medium` más preciso |
 | `TIKTOK_CONTENIDO_COMERCIAL` | `brand_content` | Etiqueta de contenido de marca en TikTok (`none`, `brand_organic` o `brand_content`) |
 | `APROBAR_REGLAS` | `1` | Antes de publicar en una campaña nueva (o si cambian sus reglas) te pide aprobar el resumen |
-| `RAMPA_CUENTAS_NUEVAS` | `1` | Cuentas nuevas: 1 clip al día la 1ª semana, 2 la 2ª, luego `MAX_DIA_CUENTA` |
+| `RAMPA_CUENTAS_NUEVAS` | `1` | Cuentas nuevas: 2 clips al día la 1ª semana, 3 la 2ª, luego `MAX_DIA_CUENTA` |
 | `VISTAS_ESPERADAS` | `1500` | Vistas típicas de tus clips; sirve para descartar campañas con un mínimo de vistas inalcanzable |
 
 ## Lo que hace solo

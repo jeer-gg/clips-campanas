@@ -329,7 +329,9 @@ def todas_las_cuentas(est):
 
 def cuentas_libres(est):
     """Cuentas que aún pueden publicar hoy, que no publicaron hace poco y sin clips esperando botón."""
-    separacion = env_num("INTERVALO_HORAS", 3) * 3600 * 0.8
+    # separación mínima entre posts de una misma cuenta: el horario repartido entre los clips del día
+    horas = max(1.0, env_num("HORA_FIN", 22) - env_num("HORA_INICIO", 10))
+    separacion = min(env_num("INTERVALO_HORAS", 2), horas / max(1, int(env_num("MAX_DIA_CUENTA", 5)))) * 3600 * 0.8
     libres = []
     for c in todas_las_cuentas(est):
         if est.get("cuentas_mal", {}).get(c["clave"]) == hoy():
@@ -347,16 +349,16 @@ def cuentas_libres(est):
 
 
 def limite_diario(est, clave):
-    """Cuentas nuevas empiezan suave: 1 clip al día la primera semana, 2 la segunda, luego MAX_DIA_CUENTA.
+    """Cuentas nuevas empiezan suave: 2 clips al día la primera semana, 3 la segunda, luego MAX_DIA_CUENTA.
     Publicar mucho desde el primer día en una cuenta recién creada es lo que más la expone a bloqueos."""
-    tope = int(env_num("MAX_DIA_CUENTA", 3))
+    tope = int(env_num("MAX_DIA_CUENTA", 5))
     if os.environ.get("RAMPA_CUENTAS_NUEVAS", "1") != "1":
         return tope
     primera = est.setdefault("primer_post", {}).get(clave)
     if not primera:
-        return min(1, tope)
+        return min(2, tope)
     dias = (time.time() - primera) / 86400
-    return min(tope, 1 if dias < 7 else 2 if dias < 14 else tope)
+    return min(tope, 2 if dias < 7 else 3 if dias < 14 else tope)
 
 
 def orden_campanas(lista, est):
@@ -528,7 +530,9 @@ def turno(forzar=False, prueba=False):
         if not pendientes:
             break
     if not prueba:
-        espera = env_num("INTERVALO_HORAS", 3) * 3600 + random.randint(0, 40 * 60) if hechos else 3600
+        intervalo = env_num("INTERVALO_HORAS", 2)
+        # el workflow corre cada hora: un poco menos del intervalo para no saltarse una hora entera
+        espera = max(3000, intervalo * 3600 - 900) + random.randint(0, 300) if hechos else 3000
         est["siguiente_turno"] = time.time() + espera
     print(f"Turno terminado: {hechos} clip(s).")
     shutil.rmtree(carpeta, ignore_errors=True)
