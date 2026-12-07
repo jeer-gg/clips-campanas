@@ -465,7 +465,7 @@ def turno(forzar=False, prueba=False):
     if prueba:
         cuentas = [{"red": r, "nombre": "prueba", "clave": f"{r}:prueba"} for r in ("instagram", "tiktok")]
     else:
-        cuentas = cuentas_libres(est)[: int(env_num("CLIPS_POR_TURNO", 6))]
+        cuentas = cuentas_libres(est)[: int(env_num("CLIPS_POR_TURNO", 10))]
     if not cuentas:
         print("Todas las cuentas llegaron a su límite de hoy, publicaron hace poco o tienen clips esperando.")
         est["siguiente_turno"] = time.time() + 3600

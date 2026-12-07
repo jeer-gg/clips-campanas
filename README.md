@@ -35,7 +35,7 @@ antes de 30 minutos.
 |---|---|
 | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` | El bot nuevo de Telegram y tu chat |
 | `GEMINI_API_KEY` | La misma de tus otros bots (admite varias separadas por coma) |
-| `ZERNIO_API_KEY` | zernio.com > Dashboard > API keys (con tus 2 TikTok conectados) |
+| `ZERNIO_API_KEY` | zernio.com > Dashboard > API keys. Con dos cuentas de Zernio, pon las dos claves separadas por coma: `clave1,clave2` |
 | `IG_CUENTAS` | Lista JSON de tus cuentas de Instagram (ver abajo) |
 | `CR_CORREO` | El correo de tu cuenta de Content Rewards |
 | `CR_LLAVE` | Una frase larga inventada; cifra tu sesión de Content Rewards |
@@ -63,7 +63,7 @@ su propia página de Facebook. El token es el de esa página, sacado con tu app 
 | `HORA_INICIO`, `HORA_FIN` | `10`, `22` | Horario de publicación (hora de RD) |
 | `INTERVALO_HORAS` | `2` | Horas entre turnos (más unos minutos al azar) |
 | `MAX_DIA_CUENTA` | `5` | Clips al día por cuenta (después de la rampa) |
-| `CLIPS_POR_TURNO` | `6` | Tope de clips por turno |
+| `CLIPS_POR_TURNO` | `10` | Tope de clips por turno |
 | `WHISPER_MODELO` | `small` | `base` es más rápido, `medium` más preciso |
 | `TIKTOK_CONTENIDO_COMERCIAL` | `brand_content` | Etiqueta de contenido de marca en TikTok (`none`, `brand_organic` o `brand_content`) |
 | `APROBAR_REGLAS` | `1` | Antes de publicar en una campaña nueva (o si cambian sus reglas) te pide aprobar el resumen |

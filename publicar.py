@@ -2,7 +2,8 @@
 
 Instagram (secreto IG_CUENTAS, una lista JSON):
   [{"nombre": "gta_clips1", "ig_id": "1784...", "token": "TOKEN_DE_PAGINA"}, ...]
-TikTok: ZERNIO_API_KEY. Las cuentas de TikTok se leen solas de Zernio.
+TikTok: ZERNIO_API_KEY. Las cuentas de TikTok se leen solas de Zernio. Admite varias claves separadas
+por coma (una por cuenta de Zernio): cada TikTok se publica con la clave de la cuenta donde está conectado.
 El vídeo se sube una vez al almacenamiento de Zernio y ese enlace lo usan las dos redes.
 """
 import json
@@ -21,9 +22,14 @@ class ErrorPublicar(Exception):
 
 # ---------------------------------------------------------------- Zernio
 
-def _z(metodo, ruta, reintentar=True, **kw):
+def claves_zernio():
+    return [c.strip() for c in os.environ.get("ZERNIO_API_KEY", "").replace(";", ",").replace("\n", ",").split(",")
+            if c.strip()]
+
+
+def _z(metodo, ruta, reintentar=True, clave=None, **kw):
     """reintentar=False en lo que crea un post: repetirlo podría publicar el mismo clip dos veces."""
-    clave = os.environ.get("ZERNIO_API_KEY", "").strip()
+    clave = clave or (claves_zernio() or [""])[0]
     if not clave:
         raise ErrorPublicar("Falta ZERNIO_API_KEY")
     intentos = 4 if reintentar else 1
@@ -46,13 +52,22 @@ def _z(metodo, ruta, reintentar=True, **kw):
 
 def cuentas_tiktok():
     """[{nombre, account_id, profile_id}] de las cuentas de TikTok conectadas en Zernio."""
-    if not os.environ.get("ZERNIO_API_KEY"):
-        return []
-    datos = _z("GET", "/accounts")
-    lista = datos.get("accounts", datos.get("data", [])) if isinstance(datos, dict) else datos
-    return [{"red": "tiktok", "nombre": a.get("username") or a.get("displayName") or a["_id"],
-             "account_id": a["_id"], "profile_id": a.get("profileId")}
-            for a in lista if a.get("platform") == "tiktok" and a.get("isActive", True)]
+    cuentas, vistas = [], set()
+    for i, clave in enumerate(claves_zernio()):
+        datos = _z("GET", "/accounts", clave=clave)
+        lista = datos.get("accounts", datos.get("data", [])) if isinstance(datos, dict) else datos
+        for a in lista:
+            if a.get("platform") != "tiktok" or not a.get("isActive", True) or a["_id"] in vistas:
+                continue
+            vistas.add(a["_id"])
+            cuentas.append({"red": "tiktok", "nombre": a.get("username") or a.get("displayName") or a["_id"],
+                            "account_id": a["_id"], "profile_id": a.get("profileId"), "zernio": i})
+    return cuentas
+
+
+def _clave(i):
+    claves = claves_zernio()
+    return claves[int(i or 0)] if claves and int(i or 0) < len(claves) else (claves or [None])[0]
 
 
 def subir(archivo):
@@ -112,7 +127,8 @@ def publicar_tiktok(cuenta, video_url, texto):
     }
     if cuenta.get("profile_id"):
         cuerpo["profileId"] = cuenta["profile_id"]
-    r = _z("POST", "/posts", reintentar=False, json=cuerpo)
+    clave = _clave(cuenta.get("zernio"))
+    r = _z("POST", "/posts", reintentar=False, clave=clave, json=cuerpo)
     post = r.get("post", r) if isinstance(r, dict) else {}
     post_id = post.get("_id") or post.get("id")
     # TikTok tarda en procesar: esperar el enlace ~3 min; si no llega, el job de botones lo sigue buscando
@@ -123,18 +139,19 @@ def publicar_tiktok(cuenta, video_url, texto):
         time.sleep(15)
         if post_id:
             try:
-                r = _z("GET", f"/posts/{post_id}")
+                r = _z("GET", f"/posts/{post_id}", clave=clave)
             except ErrorPublicar:
                 pass
             fallo = _fallido(r)
             if fallo:
                 raise ErrorPublicar(f"TikTok rechazó el vídeo: {fallo}")
-    return {"pendiente": post_id}
+    return {"pendiente": f"{cuenta.get('zernio') or 0}:{post_id}"}
 
 
-def enlace_tiktok(post_id):
-    """Enlace de un post de TikTok que aún no lo tenía (lo usa el job de botones)."""
-    r = _z("GET", f"/posts/{post_id}")
+def enlace_tiktok(ref):
+    """Enlace de un post de TikTok que aún no lo tenía (lo usa el job de botones). ref = 'clave:post'."""
+    i, _, post_id = str(ref).rpartition(":")
+    r = _z("GET", f"/posts/{post_id}", clave=_clave(i or 0))
     fallo = _fallido(r)
     if fallo:
         raise ErrorPublicar(f"TikTok rechazó el vídeo: {fallo}")
