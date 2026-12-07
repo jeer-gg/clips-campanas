@@ -1,0 +1,29 @@
+# Campañas de Content Rewards en las que YA te uniste (el bot no se une por ti).
+# Solo hace falta "url". El bot lee solo las reglas, las redes y el material de cada campaña.
+# Si la campaña no trae enlaces al material, pon tú el canal en "fuentes".
+#
+# Campos opcionales:
+#   nombre:       cómo la llamas tú (sale en Telegram)
+#   fuentes:      canales o grabaciones de donde cortar (Twitch, Kick, YouTube o un vídeo de Drive)
+#   plataformas:  [instagram, tiktok]  (si no lo pones, usa las que acepte la campaña)
+#   idioma:       en o es  (idioma del gancho y la descripción; en por defecto)
+#   duracion:     segundos por clip (30 por defecto)
+#   aviso:        aviso de publicidad al inicio del clip y del texto ("#ad" por defecto)
+#   credito:      "@streamer" o lo que pida la campaña
+#   hashtags:     "#gta6 #gaming"
+#   reglas:       reglas extra que quieras que la IA respete
+#   prioridad:    número; más alto = recibe más clips
+#   max_edad_dias: solo grabaciones de los últimos N días (14 por defecto)
+#   activa:       false para pausarla sin borrarla
+
+campanas:
+  - url: https://contentrewards.com/discover/PEGA-AQUI-EL-ID
+    nombre: Ejemplo streamer GTA
+    activa: false
+    fuentes:
+      - https://www.twitch.tv/NOMBRE_DEL_STREAMER/videos?filter=archives
+    idioma: en
+    duracion: 30
+    aviso: "#ad"
+    credito: "@streamer"
+    hashtags: "#gta6 #gta #gaming"

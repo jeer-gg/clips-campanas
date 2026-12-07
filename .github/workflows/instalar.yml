@@ -1,0 +1,65 @@
+name: Instalar actualización
+
+# Sube el ZIP de la actualización a la raíz del repo (Add file > Upload files) y se instala solo.
+# Nunca toca campanas.yml, estado.json ni tus secretos. Los workflows solo se actualizan
+# si existe el secreto WORKFLOW_TOKEN (un token con permiso "workflow").
+on:
+  push:
+    paths: ['*.zip']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: instalar
+  cancel-in-progress: false
+
+jobs:
+  instalar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          token: ${{ secrets.WORKFLOW_TOKEN || github.token }}
+      - name: Descomprimir
+        env:
+          CON_WORKFLOWS: ${{ secrets.WORKFLOW_TOKEN != '' && '1' || '0' }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, stat, zipfile
+          zips = sorted(pathlib.Path('.').glob('*.zip'), key=lambda p: p.stat().st_mtime)
+          if not zips:
+              raise SystemExit('No hay ZIP')
+          permitidos = {'bot.py', 'clips.py', 'publicar.py', 'campanas.py', 'requirements.txt', 'README.md'}
+          flujos = {'.github/workflows/bot.yml', '.github/workflows/instalar.yml'}
+          con_flujos = os.environ['CON_WORKFLOWS'] == '1'
+          for z in zips:
+              with zipfile.ZipFile(z) as zf:
+                  for item in zf.infolist():
+                      p = pathlib.PurePosixPath(item.filename)
+                      if item.is_dir() or p.is_absolute() or '..' in p.parts or stat.S_ISLNK(item.external_attr >> 16):
+                          continue
+                      if len(p.parts) > 1 and p.parts[0] not in ('.github',):
+                          p = pathlib.PurePosixPath(*p.parts[1:])      # ZIP con carpeta raíz
+                      ruta = str(p)
+                      if ruta == 'campanas.yml' and not pathlib.Path(ruta).exists():
+                          pathlib.Path(ruta).write_bytes(zf.read(item))      # solo la primera vez
+                          print('Instalado:', ruta)
+                      elif ruta in permitidos or (con_flujos and ruta in flujos):
+                          pathlib.Path(ruta).parent.mkdir(parents=True, exist_ok=True)
+                          pathlib.Path(ruta).write_bytes(zf.read(item))
+                          print('Instalado:', ruta)
+                      elif ruta in flujos:
+                          print('Sin WORKFLOW_TOKEN, no actualizo', ruta)
+              z.unlink()
+          PY
+      - name: Guardar
+        run: |
+          git config user.name "bot-clips"
+          git config user.email "bot-clips@users.noreply.github.com"
+          git add -A
+          git diff --cached --quiet && exit 0
+          git commit -q -m "Actualización instalada desde ZIP"
+          git pull -q --rebase origin "${GITHUB_REF_NAME}" && git push -q

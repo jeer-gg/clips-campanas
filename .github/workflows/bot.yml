@@ -1,0 +1,168 @@
+name: Bot de clips
+
+# turno:   cada hora; el bot decide si le toca (horario, intervalo y búsqueda diaria).
+#          Si no le toca, termina en segundos sin instalar nada.
+# botones: cada 10 min; atiende los botones de Telegram, recuerda envíos y busca enlaces tardíos.
+on:
+  schedule:
+    - cron: '23 * * * *'
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      modo:
+        description: 'prueba = clips a Telegram sin publicar | forzar = turno ya | diagnostico = probar conexiones | buscar = campañas'
+        type: choice
+        options: [prueba, diagnostico, forzar, buscar, turno]
+        default: prueba
+
+permissions:
+  contents: write
+
+env:
+  TZ: America/Santo_Domingo
+  HORA_INICIO: ${{ vars.HORA_INICIO || '10' }}
+  HORA_FIN: ${{ vars.HORA_FIN || '22' }}
+  INTERVALO_HORAS: ${{ vars.INTERVALO_HORAS || '3' }}
+  MAX_DIA_CUENTA: ${{ vars.MAX_DIA_CUENTA || '3' }}
+  CLIPS_POR_TURNO: ${{ vars.CLIPS_POR_TURNO || '6' }}
+  ACTIVAR_PUBLICACION: ${{ vars.ACTIVAR_PUBLICACION || '0' }}
+  MODO_PUBLICACION: ${{ vars.MODO_PUBLICACION || 'auto' }}
+  WHISPER_MODELO: ${{ vars.WHISPER_MODELO || 'small' }}
+  GEMINI_MODELO: ${{ vars.GEMINI_MODELO }}
+  MAX_HORAS_ANALISIS: ${{ vars.MAX_HORAS_ANALISIS || '6' }}
+  TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+  TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+  ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
+  IG_CUENTAS: ${{ secrets.IG_CUENTAS }}
+
+jobs:
+  turno:
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '23 * * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 170
+    concurrency:
+      group: turno-clips
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: ¿Toca trabajar?
+        id: toca
+        env:
+          HAY_APIFY: ${{ secrets.APIFY_TOKEN != '' && '1' || '' }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, time
+          from datetime import datetime
+          ahora = datetime.now()
+          try:
+              e = json.load(open('estado.json'))
+          except Exception:
+              e = {}
+          h = ahora.hour + ahora.minute / 60
+          publicar = (os.environ['ACTIVAR_PUBLICACION'] == '1'
+                      and float(os.environ['HORA_INICIO']) <= h < float(os.environ['HORA_FIN'])
+                      and time.time() >= e.get('siguiente_turno', 0))
+          buscar = bool(os.environ.get('HAY_APIFY')) and ahora.hour >= 9 and e.get('ultima_busqueda') != ahora.strftime('%Y-%m-%d')
+          print('si=' + ('1' if os.environ.get('MANUAL') or publicar or buscar else '0'))
+          PY
+
+      - uses: actions/setup-python@v5
+        if: steps.toca.outputs.si == '1'
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Instalar herramientas
+        if: steps.toca.outputs.si == '1'
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-dejavu-core > /dev/null
+          python -m pip install -q -r requirements.txt
+          python -m pip install -q -U 'yt-dlp[default]'
+          mkdir -p recursos
+          curl -fsSL -o recursos/Anton-Regular.ttf https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf || echo "Sin Anton: se usa otra letra"
+          curl -fsSL -o recursos/caras.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx || echo "Sin YuNet: se usa el detector clásico"
+
+      - uses: denoland/setup-deno@v2
+        if: steps.toca.outputs.si == '1'
+        with:
+          deno-version: v2.x
+
+      - name: Cache del modelo Whisper
+        if: steps.toca.outputs.si == '1'
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: whisper-${{ vars.WHISPER_MODELO || 'small' }}
+
+      - name: Correr el bot
+        if: steps.toca.outputs.si == '1'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
+          YT_COOKIES: ${{ secrets.YT_COOKIES }}
+          MODO: ${{ inputs.modo }}
+        run: |
+          case "$MODO" in
+            prueba)      python -u bot.py --prueba ;;
+            forzar)      python -u bot.py --forzar ;;
+            buscar)      python -u bot.py --buscar ;;
+            diagnostico) python -u bot.py --diagnostico ;;
+            *)           python -u bot.py ;;
+          esac
+
+      - name: Guardar estado
+        if: always() && steps.toca.outputs.si == '1'
+        run: |
+          git config user.name "bot-clips"
+          git config user.email "bot-clips@users.noreply.github.com"
+          python3 bot.py --guardar
+
+      - name: Avisar si falló
+        if: failure()
+        run: |
+          [ -z "$TELEGRAM_TOKEN" ] && exit 0
+          curl -s --max-time 30 "https://api.telegram.org/bot${TELEGRAM_TOKEN}/sendMessage" \
+            --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
+            --data-urlencode "text=Bot de clips: el turno falló. Detalle: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" > /dev/null || true
+
+  botones:
+    if: github.event.schedule == '*/10 * * * *'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    concurrency:
+      group: botones-clips
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - name: ¿Hay algo que atender?
+        id: toca
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, time
+          from datetime import datetime
+          try:
+              e = json.load(open('estado.json'))
+          except Exception:
+              e = {}
+          recientes = any(time.time() - p.get('ts', 0) < 3600 for p in e.get('publicaciones', []))
+          resumen = datetime.now().hour >= int(float(os.environ['HORA_FIN'])) and e.get('resumen_dia') != datetime.now().strftime('%Y-%m-%d')
+          print('si=' + ('1' if os.environ.get('TELEGRAM_TOKEN') and (e.get('pendientes') or recientes or resumen) else '0'))
+          PY
+      - uses: actions/setup-python@v5
+        if: steps.toca.outputs.si == '1'
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Atender botones
+        if: steps.toca.outputs.si == '1'
+        run: |
+          python -m pip install -q requests pyyaml numpy
+          python -u bot.py --botones
+      - name: Guardar estado
+        if: always() && steps.toca.outputs.si == '1'
+        run: |
+          git config user.name "bot-clips"
+          git config user.email "bot-clips@users.noreply.github.com"
+          python3 bot.py --guardar
