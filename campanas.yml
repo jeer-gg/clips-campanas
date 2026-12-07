@@ -1,5 +1,6 @@
 # Campañas de Content Rewards en las que YA te uniste (el bot no se une por ti).
-# Solo hace falta "url". El bot lee solo las reglas, las redes y el material de cada campaña.
+# Solo hace falta "url". El bot lee solo las reglas, las redes y el material de cada campaña
+# y te pide aprobar su resumen por Telegram antes de publicar.
 # Si la campaña no trae enlaces al material, pon tú el canal en "fuentes".
 #
 # Campos opcionales:
@@ -13,11 +14,15 @@
 #   hashtags:     "#gta6 #gaming"
 #   reglas:       reglas extra que quieras que la IA respete
 #   prioridad:    número; más alto = recibe más clips
-#   max_edad_dias: solo grabaciones de los últimos N días (14 por defecto)
+#   max_edad_dias: solo grabaciones de los últimos N días (3 por defecto)
+#   texto_pantalla: texto fijo en el vídeo (si la campaña lo pide y el bot no lo detectó)
+#   tarjeta_final: enlace al vídeo o imagen que va al final
+#   permitir_pruebas: true si tú vas a mandar las capturas de estadísticas que pida la campaña
+#   forzar: true para usarla aunque el bot crea que no encaja
 #   activa:       false para pausarla sin borrarla
 
 campanas:
-  - url: https://contentrewards.com/discover/PEGA-AQUI-EL-ID
+  - url: https://contentrewards.com/c/campaigns/PEGA-AQUI-EL-ID
     nombre: Ejemplo streamer GTA
     activa: false
     fuentes:

@@ -30,6 +30,10 @@ env:
   WHISPER_MODELO: ${{ vars.WHISPER_MODELO || 'small' }}
   GEMINI_MODELO: ${{ vars.GEMINI_MODELO }}
   MAX_HORAS_ANALISIS: ${{ vars.MAX_HORAS_ANALISIS || '6' }}
+  VISTAS_ESPERADAS: ${{ vars.VISTAS_ESPERADAS || '1500' }}
+  APROBAR_REGLAS: ${{ vars.APROBAR_REGLAS || '1' }}
+  RAMPA_CUENTAS_NUEVAS: ${{ vars.RAMPA_CUENTAS_NUEVAS || '1' }}
+  TIKTOK_CONTENIDO_COMERCIAL: ${{ vars.TIKTOK_CONTENIDO_COMERCIAL || 'brand_content' }}
   TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
   TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
   ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
@@ -51,7 +55,7 @@ jobs:
       - name: ¿Toca trabajar?
         id: toca
         env:
-          HAY_APIFY: ${{ secrets.APIFY_TOKEN != '' && '1' || '' }}
+          HAY_GEMINI: ${{ secrets.GEMINI_API_KEY != '' && '1' || '' }}
           MANUAL: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
         run: |
           python3 - <<'PY' >> "$GITHUB_OUTPUT"
@@ -66,7 +70,7 @@ jobs:
           publicar = (os.environ['ACTIVAR_PUBLICACION'] == '1'
                       and float(os.environ['HORA_INICIO']) <= h < float(os.environ['HORA_FIN'])
                       and time.time() >= e.get('siguiente_turno', 0))
-          buscar = bool(os.environ.get('HAY_APIFY')) and ahora.hour >= 9 and e.get('ultima_busqueda') != ahora.strftime('%Y-%m-%d')
+          buscar = bool(os.environ.get('HAY_GEMINI')) and ahora.hour >= 9 and e.get('ultima_busqueda') != ahora.strftime('%Y-%m-%d')
           print('si=' + ('1' if os.environ.get('MANUAL') or publicar or buscar else '0'))
           PY
 
@@ -86,11 +90,9 @@ jobs:
           curl -fsSL -o recursos/Anton-Regular.ttf https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf || echo "Sin Anton: se usa otra letra"
           curl -fsSL -o recursos/caras.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx || echo "Sin YuNet: se usa el detector clásico"
 
-      - name: Navegador para Content Rewards
-        if: steps.toca.outputs.si == '1' && env.CR_CORREO != ''
-        run: |
-          python -m pip install -q playwright cryptography
-          python -m playwright install --with-deps chromium > /dev/null
+      - name: Navegador para leer Content Rewards
+        if: steps.toca.outputs.si == '1'
+        run: python -m playwright install --with-deps chromium > /dev/null
 
       - uses: denoland/setup-deno@v2
         if: steps.toca.outputs.si == '1'
@@ -108,7 +110,6 @@ jobs:
         if: steps.toca.outputs.si == '1'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           YT_COOKIES: ${{ secrets.YT_COOKIES }}
           MODO: ${{ inputs.modo }}
         run: |
@@ -158,7 +159,9 @@ jobs:
               e = {}
           recientes = any(time.time() - p.get('ts', 0) < 3600 for p in e.get('publicaciones', []))
           resumen = datetime.now().hour >= int(float(os.environ['HORA_FIN'])) and e.get('resumen_dia') != datetime.now().strftime('%Y-%m-%d')
-          print('si=' + ('1' if os.environ.get('TELEGRAM_TOKEN') and (e.get('pendientes') or recientes or resumen) else '0'))
+          reglas = any(u not in e.get('reglas_ok', {}) or e['reglas_ok'][u] != p.get('firma') for u, p in
+                       ((p['url'], p) for p in e.get('reglas_pend', {}).values()))
+          print('si=' + ('1' if os.environ.get('TELEGRAM_TOKEN') and (e.get('pendientes') or recientes or resumen or reglas) else '0'))
           PY
       - uses: actions/setup-python@v5
         if: steps.toca.outputs.si == '1'

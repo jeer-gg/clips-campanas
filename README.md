@@ -12,7 +12,8 @@ antes de 30 minutos.
 | `bot.py` | Turnos, horario, reparto de cuentas, botones de Telegram, diagnóstico y memoria |
 | `clips.py` | Busca la grabación (Twitch, Kick, YouTube, Drive), elige momentos y monta el clip |
 | `publicar.py` | Instagram (tu app de Meta), TikTok (Zernio) y Telegram |
-| `campanas.py` | Busca campañas buenas y lee las reglas de las tuyas (Apify) |
+| `campanas.py` | Lee Content Rewards directo: busca las mejores campañas y convierte las reglas de las tuyas en ajustes |
+| `cr.py` | Tu sesión de Content Rewards (código por Telegram, guardada cifrada) y modo explorar |
 | `campanas.yml` | **Tus campañas.** Lo único que editas a mano |
 | `estado.json` | Memoria del bot (la crea y guarda él solo) |
 
@@ -23,9 +24,10 @@ antes de 30 minutos.
 2. **Secretos** (Settings > Secrets and variables > Actions > Secrets): ver tabla.
 3. **Actions > Bot de clips > Run workflow > `diagnostico`:** te llega a Telegram qué conexión
    funciona y cuál no.
-4. **Une el bot a una campaña:** pega su enlace en `campanas.yml`.
-5. **Run workflow > `prueba`:** te manda 1 o 2 clips a Telegram sin publicar nada.
-6. Cuando te gusten: variable `ACTIVAR_PUBLICACION` = `1`. Desde ahí trabaja solo.
+4. **Run workflow > `explorar`:** inicia tu sesión de Content Rewards (te pide el código por Telegram).
+5. **Únete a una campaña** y pega su enlace en `campanas.yml`. El bot te manda el resumen de sus reglas: apruébalo.
+6. **Run workflow > `prueba`:** te manda 1 o 2 clips a Telegram sin publicar nada.
+7. Cuando te gusten: variable `ACTIVAR_PUBLICACION` = `1`. Desde ahí trabaja solo.
 
 ## Secretos
 
@@ -35,7 +37,8 @@ antes de 30 minutos.
 | `GEMINI_API_KEY` | La misma de tus otros bots (admite varias separadas por coma) |
 | `ZERNIO_API_KEY` | zernio.com > Dashboard > API keys (con tus 2 TikTok conectados) |
 | `IG_CUENTAS` | Lista JSON de tus cuentas de Instagram (ver abajo) |
-| `APIFY_TOKEN` | apify.com > Settings > API & Integrations (cuenta gratis) |
+| `CR_CORREO` | El correo de tu cuenta de Content Rewards |
+| `CR_LLAVE` | Una frase larga inventada; cifra tu sesión de Content Rewards |
 | `YT_COOKIES` | Opcional, solo si una campaña usa YouTube (el mismo de tu bot de Alofoke) |
 | `WORKFLOW_TOKEN` | Opcional, para que el ZIP también actualice los workflows |
 
@@ -62,20 +65,49 @@ su propia página de Facebook. El token es el de esa página, sacado con tu app 
 | `MAX_DIA_CUENTA` | `3` | Clips al día por cuenta |
 | `CLIPS_POR_TURNO` | `6` | Tope de clips por turno |
 | `WHISPER_MODELO` | `small` | `base` es más rápido, `medium` más preciso |
-| `TIKTOK_CONTENIDO_COMERCIAL` | `none` | Etiqueta de contenido de marca en TikTok, con el valor que use Zernio |
+| `TIKTOK_CONTENIDO_COMERCIAL` | `brand_content` | Etiqueta de contenido de marca en TikTok (`none`, `brand_organic` o `brand_content`) |
+| `APROBAR_REGLAS` | `1` | Antes de publicar en una campaña nueva (o si cambian sus reglas) te pide aprobar el resumen |
+| `RAMPA_CUENTAS_NUEVAS` | `1` | Cuentas nuevas: 1 clip al día la 1ª semana, 2 la 2ª, luego `MAX_DIA_CUENTA` |
+| `VISTAS_ESPERADAS` | `1500` | Vistas típicas de tus clips; sirve para descartar campañas con un mínimo de vistas inalcanzable |
 
 ## Lo que hace solo
 
-- Cada día a partir de las 9:00: te manda las 5 mejores campañas nuevas para clips de streams.
-- Lee las reglas y el material de cada campaña tuya, y se las pasa a la IA.
-- Cada clip va a una sola cuenta; nunca repite un tramo ni publica en una red que la campaña no acepte.
-- Pone el aviso (`#ad` por defecto) al inicio del clip y del texto.
-- Descarta tramos a oscuras o quietos (menús, pausas) y momentos que la IA ya rechazó.
-- Si una grabación falla (de suscriptores, borrada), prueba la siguiente.
+**Elegir campañas**
+- Cada día a partir de las 9:00 lee la lista pública de Content Rewards, abre las más prometedoras y te
+  manda las 5 mejores. Puntúa lo que de verdad pagaría a tus cuentas: tarifa en Instagram/TikTok,
+  mínimo de vistas para cobrar, tope por clip, presupuesto que queda y competencia.
+- Descarta las que no encajan con el bot (UGC, crear personajes, voz en off...), las agotadas (90% gastado)
+  y las que piden un mínimo de vistas muy por encima de `VISTAS_ESPERADAS`.
+
+**Cumplir las reglas**
+- Lee cada campaña tuya (con tu sesión ve también los requisitos bloqueados) y Gemini convierte sus
+  reglas en ajustes: duración mínima y máxima, idioma, aviso, hashtags y menciones obligatorios, texto
+  fijo en pantalla, tarjeta final, contenido prohibido y "solo contenido de...".
+- Te manda ese resumen por Telegram y no publica nada de esa campaña hasta que tocas "Aprobar reglas".
+  Si la campaña cambia sus reglas, te lo vuelve a pedir.
+- Antes de publicar cada clip comprueba: duración, aviso al inicio del vídeo y del texto, hashtags y
+  menciones, red permitida y tarjeta final. Si algo falla, no lo publica y te dice por qué.
+- Salta las campañas que piden pruebas manuales (capturas de estadísticas) salvo que pongas
+  `permitir_pruebas: true`, y las que no aceptan clips ahora.
+- Descarta momentos con música de fondo (Content Rewards te hace responsable de los derechos).
+
+**Clips que no parezcan reciclados** (Instagram y TikTok quitan alcance al contenido sin edición propia)
+- Formato vertical con cámara arriba y juego abajo, gancho, subtítulos palabra a palabra, zoom corto en
+  el momento fuerte y barra de progreso.
+- Prioriza las grabaciones de los últimos 3 días: los momentos fuertes los cortan muchos en horas.
+
+**Publicar sin riesgos**
+- Cada clip va a una sola cuenta y una sola campaña; nunca repite un tramo.
+- Cuentas nuevas empiezan suave (rampa de 3 semanas).
+- TikTok se publica marcado como contenido de marca.
 - Botones en Telegram: "Ya lo envié", recordatorio a los 20 min y enlace de TikTok cuando llega tarde.
 - Si un token vence, aparta esa cuenta hasta el día siguiente y te avisa una vez.
-- Resumen al final del día.
-- Si falla un turno, te avisa por Telegram con el enlace al error.
+
+## Importante de los términos de Content Rewards
+
+- Una sola cuenta de Content Rewards por persona (puedes conectar varias cuentas de redes a ella).
+- Cada post entra en una sola campaña, una vez, y hay que enviarlo en los 30 minutos siguientes.
+- Comprar o inflar vistas = expulsión permanente.
 
 ## Actualizar
 

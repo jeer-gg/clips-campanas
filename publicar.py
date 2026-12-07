@@ -105,7 +105,7 @@ def publicar_tiktok(cuenta, video_url, texto):
         "publishNow": True,
         "tiktokSettings": {
             "privacy_level": "PUBLIC_TO_EVERYONE", "allow_comment": True, "allow_duet": True, "allow_stitch": True,
-            "commercial_content_type": os.environ.get("TIKTOK_CONTENIDO_COMERCIAL", "none"),
+            "commercial_content_type": os.environ.get("TIKTOK_CONTENIDO_COMERCIAL", "brand_content"),
             "content_preview_confirmed": True, "express_consent_given": True,
             "media_type": "video", "auto_add_music": False, "video_made_with_ai": False,
         },

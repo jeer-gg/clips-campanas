@@ -5,4 +5,5 @@ requests
 pyyaml
 gdown
 cryptography
+playwright
 opencv-python-headless==4.11.0.86

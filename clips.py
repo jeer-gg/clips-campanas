@@ -8,6 +8,7 @@ Flujo por campaña:
   5. elegir_momentos()  -> Gemini elige los que se entienden sin contexto y escribe el gancho
   6. bajar_tramo() + montar() -> solo los segundos elegidos, en 9:16 con gancho y subtítulos
 """
+import hashlib
 import json
 import os
 import re
@@ -591,7 +592,7 @@ def grupos_subtitulos(palabras, inicio, fin):
     return grupos
 
 
-def crear_ass(ruta, formato, gancho, palabras, inicio, dur, aviso=""):
+def crear_ass(ruta, formato, gancho, palabras, inicio, dur, aviso="", texto_fijo=""):
     """Gancho en caja blanca con letras negras + subtítulos con la palabra que suena en amarillo."""
     y_gancho = CAM_ALTO if formato == "split" else int(ALTO * 0.2)
     y_subs = int(CAM_ALTO + JUEGO_ALTO * 0.56) if formato == "split" else int(ALTO * 0.68)
@@ -606,6 +607,7 @@ Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour,
 Style: Gancho,Anton,92,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,18,0,5,110,110,0,1
 Style: Sub,Anton,112,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,7,3,5,60,60,0,1
 Style: Aviso,Anton,40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,3,8,0,9,40,40,40,1
+Style: Fijo,Anton,46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,3,10,0,2,60,60,150,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -615,6 +617,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ev.append(f"Dialogue: 2,{_ass_t(0)},{_ass_t(dur)},Gancho,,0,0,0,,{{\\pos({ANCHO // 2},{y_gancho})}}{_limpio(gancho)}")
     if aviso:
         ev.append(f"Dialogue: 3,{_ass_t(0)},{_ass_t(min(4.0, dur))},Aviso,,0,0,0,,{_limpio(aviso)}")
+    if texto_fijo:
+        ev.append(f"Dialogue: 3,{_ass_t(0)},{_ass_t(dur)},Fijo,,0,0,0,,{_limpio(texto_fijo)}")
     for g in grupos_subtitulos(palabras, inicio, inicio + dur):
         fin_grupo = g[-1]["f"]
         for k, p in enumerate(g):
@@ -634,8 +638,10 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 # ---------------------------------------------------------------- 7. montaje
 
-def montar(video, desfase, dur, salida, gancho, palabras, inicio, aviso=""):
-    """Devuelve el formato usado, o lanza ValueError si el tramo no sirve."""
+def montar(video, desfase, dur, salida, gancho, palabras, inicio, aviso="", pico=None, texto_fijo="", tarjeta=None):
+    """Monta el clip. Devuelve (formato, segundos extra de la tarjeta final) o lanza ValueError si no sirve.
+    Además del gancho y los subtítulos añade un zoom corto en el momento fuerte y una barra de progreso:
+    ediciones propias que Instagram y TikTok piden para no tratar el clip como contenido reciclado."""
     info = analizar_imagen(video, desfase, dur)
     if info.get("malo"):
         raise ValueError(info["malo"])
@@ -643,16 +649,74 @@ def montar(video, desfase, dur, salida, gancho, palabras, inicio, aviso=""):
                "-of", "csv=p=0", video], 60).strip().split(",")
     w, h = int(out[0]), int(out[1])
     ass = salida[:-4] + ".ass"
-    crear_ass(ass, info["formato"], gancho, palabras, inicio, dur, aviso)
+    crear_ass(ass, info["formato"], gancho, palabras, inicio, dur, aviso, texto_fijo)
     esc = lambda p: os.path.abspath(p).replace("\\", "/").replace(":", "\\:").replace("'", "")
-    filtro = filtro_video(info, w, h) + f";[lienzo]ass='{esc(ass)}':fontsdir='{esc(FUENTES_DIR)}',format=yuv420p[v]"
+    zoom = ""
+    if pico is not None and 1 < pico < dur - 1:
+        z = f"1+0.10*max(0,1-abs(it-{pico:.2f})/0.6)"
+        zoom = (f",zoompan=z='{z}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={ANCHO}x{ALTO}:fps=30")
+    filtro = (filtro_video(info, w, h) + f";[lienzo]fps=30{zoom},ass='{esc(ass)}':fontsdir='{esc(FUENTES_DIR)}'[t];"
+              f"color=c=0xFFD400:s={ANCHO}x10:r=30[barra];"
+              f"[t][barra]overlay=x='-w+w*t/{dur:.2f}':y=H-10:shortest=1,format=yuv420p[v]")
+    principal = salida if not tarjeta else salida[:-4] + "_sin_tarjeta.mp4"
     run(["ffmpeg", "-y", "-v", "error", "-ss", f"{desfase:.2f}", "-i", os.path.abspath(video), "-t", f"{dur:.2f}",
-         "-filter_complex", filtro, "-map", "[v]", "-map", "0:a:0?", "-r", "30",
+         "-filter_complex", filtro, "-map", "[v]", "-map", "0:a:0?", "-r", "30", "-t", f"{dur:.2f}",
          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p",
          "-c:a", "aac", "-b:a", "160k", "-ar", "44100", "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
-         "-movflags", "+faststart", os.path.abspath(salida)], timeout=1800)
+         "-movflags", "+faststart", os.path.abspath(principal)], timeout=1800)
     _cwd_cleanup(ass)
-    return info["formato"]
+    extra = 0.0
+    if tarjeta:
+        extra = pegar_tarjeta(principal, tarjeta, salida)
+        _cwd_cleanup(principal)
+    return info["formato"], extra
+
+
+def bajar_tarjeta(url, carpeta):
+    """La tarjeta final que entrega la campaña (vídeo o imagen), una vez por turno."""
+    destino = os.path.join(carpeta, "tarjeta_" + hashlib.sha1(url.encode()).hexdigest()[:8])
+    previos = [f for f in os.listdir(carpeta) if f.startswith(os.path.basename(destino))] if os.path.isdir(carpeta) else []
+    if previos:
+        return os.path.join(carpeta, previos[0])
+    if _DRIVE.search(url):
+        import gdown
+        ruta = gdown.download(url=url, output=destino, quiet=True, fuzzy=True)
+    else:
+        r = requests.get(url, timeout=120)
+        r.raise_for_status()
+        tipo = r.headers.get("content-type", "")
+        ruta = destino + (".png" if "image" in tipo else ".mp4")
+        with open(ruta, "wb") as f:
+            f.write(r.content)
+    if not ruta or not os.path.exists(ruta):
+        raise RuntimeError("no pude bajar la tarjeta final de la campaña")
+    return ruta
+
+
+def _tiene_audio(ruta):
+    return bool(run(["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index",
+                     "-of", "csv=p=0", ruta], 60, check=False).strip())
+
+
+def pegar_tarjeta(principal, tarjeta, salida, segundos_imagen=2.5):
+    """Añade la tarjeta final (vertical, con su audio o en silencio). Devuelve los segundos añadidos."""
+    es_imagen = run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name",
+                     "-of", "csv=p=0", tarjeta], 60).strip() in ("png", "mjpeg", "webp", "bmp")
+    largo = segundos_imagen if es_imagen else duracion(tarjeta)
+    entrada = ["-loop", "1", "-t", f"{largo:.2f}", "-i", tarjeta] if es_imagen else ["-i", tarjeta]
+    norma = "aresample=44100,aformat=channel_layouts=stereo"
+    a_main = f"[0:a]{norma}[ma]" if _tiene_audio(principal) else \
+        f"anullsrc=r=44100:cl=stereo,atrim=0:{duracion(principal):.2f}[ma]"
+    a_card = f"[1:a]{norma},atrim=0:{largo:.2f}[ta]" if (not es_imagen and _tiene_audio(tarjeta)) else \
+        f"anullsrc=r=44100:cl=stereo,atrim=0:{largo:.2f}[ta]"
+    filtro = (f"[1:v]scale={ANCHO}:{ALTO}:force_original_aspect_ratio=decrease,pad={ANCHO}:{ALTO}:(ow-iw)/2:(oh-ih)/2,"
+              f"setsar=1,fps=30,format=yuv420p,trim=0:{largo:.2f},setpts=PTS-STARTPTS[tv];"
+              f"[0:v]setsar=1,fps=30,format=yuv420p[mv];{a_main};{a_card};"
+              f"[mv][ma][tv][ta]concat=n=2:v=1:a=1[v][a]")
+    run(["ffmpeg", "-y", "-v", "error", "-i", principal, *entrada, "-filter_complex", filtro, "-map", "[v]", "-map", "[a]",
+         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+         "-ar", "44100", "-movflags", "+faststart", salida], timeout=900)
+    return duracion(salida) - duracion(principal)
 
 
 def _cwd_cleanup(p):
@@ -669,7 +733,8 @@ def producir(camp, n, carpeta, usados):
     os.makedirs(carpeta, exist_ok=True)
     dur = float(camp.get("duracion", 30))
     ultimo_error = None
-    for vod in elegir_vods(camp.get("fuentes") or [], usados, camp.get("max_edad_dias", 14)):
+    # los momentos fuertes los cortan muchos clippers en horas: primero lo más reciente
+    for vod in elegir_vods(camp.get("fuentes") or [], usados, camp.get("max_edad_dias", 3)):
         print(f"[{camp['nombre']}] VOD: {vod['titulo'][:80]} ({vod['url']})")
         try:
             clips, hubo = _producir_de(vod, camp, n, carpeta, usados, dur)
@@ -701,13 +766,32 @@ def _producir_de(vod, camp, n, carpeta, usados, dur):
         c["palabras"] = transcribir(audio, max(0, c["inicio"] - 8), c["fin"] + 8, idioma)
         c["texto"] = texto(c["palabras"], c["inicio"] - 8, c["fin"] + 8)
         c["score"] = round(c["score_audio"] + puntuar_texto(c["palabras"], c["inicio"], c["fin"]), 2)
-    cands = sorted(cands, key=lambda c: -c["score"])[: max(6, n * 3)]
+        # música de fondo: riesgo de derechos (Content Rewards te hace responsable) -> fuera
+        c["musica"] = bool(re.search(r"♪|\[(music|música|musica)|\((music|música)", c["texto"], re.I))
+    sin_musica = [c for c in cands if not c["musica"]]
+    if len(sin_musica) < len(cands):
+        print(f"[clips] {len(cands) - len(sin_musica)} momento(s) con música descartados")
+        for c in cands:
+            if c["musica"]:
+                usados.setdefault(vod["id"], {}).setdefault("tramos", []).append([c["inicio"], c["fin"]])
+    cands = sorted(sin_musica, key=lambda c: -c["score"])[: max(6, n * 3)]
+    if not cands:
+        return [], False
     elegidos = elegir_momentos(cands, n + 2, vod, camp)          # 2 de reserva por si alguno no sirve
     tramos = usados.setdefault(vod["id"], {}).setdefault("tramos", [])
     elegidas = [e["cand"] for e in elegidos]
     for c in cands:                      # lo que la IA ya descartó no se vuelve a analizar
         if c not in elegidas:
             tramos.append([c["inicio"], c["fin"]])
+    tarjeta = None
+    if camp.get("tarjeta_final"):
+        try:
+            tarjeta = bajar_tarjeta(camp["tarjeta_final"], carpeta)
+        except Exception as e:
+            raise RuntimeError(f"la campaña pide tarjeta final y no pude bajarla: {e}")
+    largo_tarjeta = 3.0 if tarjeta else 0.0
+    minimo = max(12.0, dur - 10, float(camp.get("duracion_min") or 0) - largo_tarjeta + 0.5)
+    maximo = min(90.0, dur + 15, (float(camp.get("duracion_max") or 999)) - largo_tarjeta - 0.5)
     clips = []
     for k, e in enumerate(elegidos):
         if len(clips) >= n:
@@ -715,12 +799,14 @@ def _producir_de(vod, camp, n, carpeta, usados, dur):
         c = e["cand"]
         ini = max(0.0, c["inicio"] + e["ai"])
         fin = c["fin"] + e["af"]
-        fin = min(max(fin, ini + max(12.0, dur - 10)), ini + min(90.0, dur + 15))
+        fin = min(max(fin, ini + minimo), ini + max(minimo, maximo))
         nombre = f"clip_{int(time.time())}_{k}"
         try:
             tramo, desfase = bajar_tramo(vod, ini, fin, carpeta, nombre + "_raw")
             salida = os.path.join(carpeta, nombre + ".mp4")
-            formato = montar(tramo, desfase, fin - ini, salida, e["gancho"], c["palabras"], ini, camp.get("aviso", ""))
+            formato, extra = montar(tramo, desfase, fin - ini, salida, e["gancho"], c["palabras"], ini,
+                                    camp.get("aviso") or "#ad", pico=c["pico"] - ini,
+                                    texto_fijo=camp.get("texto_pantalla") or "", tarjeta=tarjeta)
             _cwd_cleanup(tramo)
         except ValueError as malo:
             print(f"[clip] descartado ({malo})")
@@ -731,7 +817,9 @@ def _producir_de(vod, camp, n, carpeta, usados, dur):
             continue
         tramos.append([ini, fin])
         clips.append({"archivo": salida, "gancho": e["gancho"], "descripcion": e["descripcion"],
-                      "puntuacion": e["puntuacion"], "formato": formato, "inicio": ini, "fin": fin})
+                      "puntuacion": e["puntuacion"], "formato": formato, "inicio": ini, "fin": fin,
+                      "extra_s": extra, "con_tarjeta": bool(tarjeta),
+                      "aviso_en_video": bool(camp.get("aviso") or "#ad")})
     if not clips and len(cands) < 3:
         usados.setdefault(vod["id"], {})["agotado"] = True
     return clips, bool(clips)

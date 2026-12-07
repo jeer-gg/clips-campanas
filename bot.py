@@ -13,6 +13,7 @@ pendientes a los 20 min y manda un resumen al final del día.
 Uso:  python bot.py [--forzar | --prueba | --buscar | --botones | --diagnostico | --guardar]
 """
 import copy
+import hashlib
 import json
 import os
 import random
@@ -80,7 +81,7 @@ def fusionar(a, b):
         r[k] = max(a.get(k, 0), b.get(k, 0))
     for k in ("ultima_busqueda", "resumen_dia"):
         r[k] = max(a.get(k, ""), b.get(k, ""))
-    for k in ("avisos", "cuentas_mal"):
+    for k in ("avisos", "cuentas_mal", "reglas_ok", "reglas_pend", "primer_post", "cache_campanas"):
         r[k] = {**a.get(k, {}), **{x: max(v, a.get(k, {}).get(x, "")) for x, v in b.get(k, {}).items()}}
     r["uso_campanas"] = {x: max(a.get("uso_campanas", {}).get(x, 0), b.get("uso_campanas", {}).get(x, 0))
                          for x in {**a.get("uso_campanas", {}), **b.get("uso_campanas", {})}}
@@ -140,12 +141,12 @@ def guardar_en_git():
     raise SystemExit("No pude guardar el estado en el repositorio")
 
 
-def avisar_una_vez(est, clave, texto, botones=None):
-    """El mismo aviso como mucho una vez al día."""
+def avisar_una_vez(est, clave, texto, botones=None, callbacks=None, nunca_repetir=False):
+    """El mismo aviso como mucho una vez al día (o una sola vez si nunca_repetir)."""
     avisos = est.setdefault("avisos", {})
-    if avisos.get(clave) != hoy():
+    if avisos.get(clave) != hoy() and not (nunca_repetir and clave in avisos):
         avisos[clave] = hoy()
-        publicar.telegram(texto, botones)
+        publicar.telegram(texto, botones, callbacks=callbacks)
 
 
 # ---------------------------------------------------------------- campañas
@@ -179,57 +180,138 @@ def cargar_campanas(est):
     return lista
 
 
-def completar_con_detalles(lista, est):
-    """Pega a cada campaña sus reglas, redes y material (Apify, como mucho 1 vez al día por campaña)."""
+def _firma_reglas(c):
+    return hashlib.sha1(json.dumps([c.get("regla"), sorted(c["redes"]), c.get("aviso")], sort_keys=True,
+                                   ensure_ascii=False).encode()).hexdigest()[:10]
+
+
+def _resumen_reglas(c, d):
+    r = c.get("regla") or {}
+    lineas = [f"Campaña: {c['nombre']}",
+              f"Redes donde publico: {', '.join(c['redes'])}",
+              f"Duración de los clips: {c['duracion']:.0f} s"
+              + (f" (la campaña pide {r.get('duracion_min_s') or '?'}-{r.get('duracion_max_s') or '?'} s)"
+                 if r.get("duracion_min_s") or r.get("duracion_max_s") else ""),
+              f"Idioma del gancho y el texto: {c.get('idioma', 'en')}",
+              f"Aviso al inicio del vídeo y del texto: {c.get('aviso')}",
+              f"Hashtags y menciones que pongo siempre: {' '.join(c.get('obligatorios') or []) or 'ninguno'}"]
+    if c.get("texto_pantalla"):
+        lineas.append(f"Texto fijo en pantalla: {c['texto_pantalla']}")
+    if c.get("tarjeta_final"):
+        lineas.append(f"Tarjeta final: {c['tarjeta_final']}")
+    if r.get("solo_contenido_de"):
+        lineas.append(f"Solo contenido de: {r['solo_contenido_de']}")
+    for x in (r.get("prohibido") or [])[:8]:
+        lineas.append(f"Prohibido: {x}")
+    for x in (r.get("otras") or [])[:8]:
+        lineas.append(f"Otra regla: {x}")
+    lineas.append("Material: " + (", ".join(c["fuentes"][:4]) or "ninguno"))
+    if d and not d.get("reglas_visibles", True):
+        lineas.append("OJO: no pude ver los requisitos (están bloqueados sin sesión). Revisa la campaña antes de aprobar.")
+    return "\n".join(lineas)
+
+
+def completar_con_detalles(lista, est, prueba=False):
+    """Lee cada campaña (con tu sesión si hay) y convierte sus reglas en ajustes que el bot cumple.
+    Una campaña nueva o con reglas cambiadas no se usa hasta que apruebas el resumen en Telegram."""
     det = est.setdefault("detalles", {})
     viejas = [c["url"] for c in lista if time.time() - det.get(c["url"], {}).get("leido", 0) > 86400]
-    if viejas and os.environ.get("APIFY_TOKEN"):
+    if viejas and os.environ.get("GEMINI_API_KEY"):
         try:
-            for url, d in campanas.detalles(viejas).items():
+            for url, d in campanas.detalles(viejas, previos=det).items():
                 d["leido"] = time.time()
                 det[url] = d
         except Exception as e:
-            avisar_una_vez(est, "apify_detalles", f"No pude leer las reglas de tus campañas en Apify: {e}")
-        for url in viejas:                       # aunque no vuelva, no repetir hasta mañana
+            avisar_una_vez(est, "leer_campanas", f"No pude leer tus campañas en Content Rewards: {e}")
+        for url in viejas:                       # aunque falle, no repetir hasta mañana
             det.setdefault(url, {})["leido"] = time.time()
     listas = []
     for c in lista:
         d = det.get(c["url"], {})
-        if d.get("activa") is False or d.get("gastado", 0) >= 98:
-            avisar_una_vez(est, "fin_" + c["url"], f"La campaña {c['nombre']} terminó o se quedó sin presupuesto. "
-                           "La salto. Quítala de campanas.yml cuando quieras.", [("Ver campaña", c["url"])])
+        r = d.get("reglas") or {}
+        if d.get("aceptando") is False:
+            avisar_una_vez(est, "fin_" + c["url"], f"La campaña {c['nombre']} no está aceptando clips (terminó, "
+                           "pausada o sin presupuesto). La salto.", [("Ver campaña", c["url"])], nunca_repetir=True)
             continue
-        c["reglas"] = "\n".join(x for x in (c.get("reglas"), d.get("reglas")) if x)
+        if d.get("tipo") and (d.get("tipo") != "clipping" or d.get("encaja_con_bot") is False) and not c.get("forzar"):
+            avisar_una_vez(est, "noencaja_" + c["url"], f"La campaña {c['nombre']} no encaja con el bot: "
+                           f"{d.get('motivo') or d.get('tipo')}. No hago clips para ella (pon forzar: true en "
+                           "campanas.yml si quieres intentarlo igual).", [("Ver campaña", c["url"])], nunca_repetir=True)
+            continue
+        if r.get("pruebas_manuales") and not c.get("permitir_pruebas"):
+            avisar_una_vez(est, "pruebas_" + c["url"], f"La campaña {c['nombre']} pide pruebas manuales (capturas "
+                           "de estadísticas o demografía) que el bot no puede mandar. La salto; pon permitir_pruebas: "
+                           "true en campanas.yml si tú las vas a enviar.", [("Ver campaña", c["url"])], nunca_repetir=True)
+            continue
+        c["regla"] = r
+        reglas_txt = [c.get("reglas") or ""]
+        if r.get("solo_contenido_de"):
+            reglas_txt.append(f"Solo contenido de: {r['solo_contenido_de']}")
+        reglas_txt += [f"Prohibido: {x}" for x in r.get("prohibido") or []]
+        reglas_txt += list(r.get("otras") or [])
+        c["reglas"] = "\n".join(x for x in reglas_txt if x)
         c["fuentes"] = c.get("fuentes") or d.get("fuentes") or []
-        c["redes"] = [r.lower() for r in (c.get("plataformas") or d.get("redes") or ["instagram", "tiktok"])]
-        c["pago"] = d.get("pago", 0)
+        c["redes"] = [x.lower() for x in (c.get("plataformas") or campanas.redes_que_pagan(d)
+                                         or ["instagram", "tiktok"])]
+        c["pago"] = campanas.tarifa_para(d, c["redes"]) if d else 0
+        # duración: la tuya si la pusiste; si no, 30 s dentro de lo que pida la campaña
+        dmin, dmax = campanas._num(r.get("duracion_min_s")), campanas._num(r.get("duracion_max_s"))
+        dur = float(c.get("duracion") or 30)
+        dur = max(dur, dmin + 2) if dmin else dur
+        dur = min(dur, dmax - 2) if dmax else dur
+        c["duracion"], c["duracion_min"], c["duracion_max"] = dur, dmin or 0, dmax or 0
+        if r.get("idioma") in ("en", "es") and not c.get("idioma"):
+            c["idioma"] = r["idioma"]
+        c["aviso"] = c.get("aviso") or r.get("aviso") or "#ad"
+        obligatorios = [x if x.startswith(("#", "@")) else "#" + x for x in
+                        (r.get("hashtags_obligatorios") or []) + (r.get("menciones_obligatorias") or []) if x]
+        c["obligatorios"] = list(dict.fromkeys(obligatorios))
+        c["texto_pantalla"] = c.get("texto_pantalla") or r.get("texto_en_pantalla")
+        c["tarjeta_final"] = c.get("tarjeta_final") or r.get("tarjeta_final_url")
         if not c["fuentes"]:
             avisar_una_vez(est, "sinfuente_" + c["url"],
                            f"La campaña {c['nombre']} no tiene de dónde sacar clips. Agrega en campanas.yml, en "
                            "'fuentes', el canal de Twitch, Kick o YouTube (o el vídeo de Drive) que pide la campaña.",
                            [("Ver campaña", c["url"])])
             continue
+        firma = _firma_reglas(c)
+        if (not prueba and os.environ.get("APROBAR_REGLAS", "1") == "1"
+                and est.get("reglas_ok", {}).get(c["url"]) != firma):
+            rid = hashlib.sha1(c["url"].encode()).hexdigest()[:8]
+            est.setdefault("reglas_pend", {})[rid] = {"url": c["url"], "firma": firma}
+            avisar_una_vez(est, f"reglas_{c['url']}_{firma}",
+                           "Antes de publicar, confirma que entendí bien las reglas:\n\n" + _resumen_reglas(c, d),
+                           [("Ver campaña", c["url"])], callbacks=[("Aprobar reglas", f"reg:{rid}:{firma}")])
+            continue
         listas.append(c)
     return listas
 
 
 def busqueda_diaria(est, mias, forzar=False):
-    if not os.environ.get("APIFY_TOKEN") or (not forzar and (est.get("ultima_busqueda") == hoy()
-                                                            or ahora().hour < 9)):
+    if not os.environ.get("GEMINI_API_KEY") or (not forzar and (est.get("ultima_busqueda") == hoy()
+                                                               or ahora().hour < 9)):
         return
     est["ultima_busqueda"] = hoy()
+    cache = est.setdefault("cache_campanas", {})
     try:
-        mejores = campanas.buscar(mias, n=int(env_num("CAMPANAS_EN_AVISO", 5)))
+        mejores = campanas.buscar(mias, n=int(env_num("CAMPANAS_EN_AVISO", 5)), previos=cache)
     except Exception as e:
         publicar.telegram(f"No pude buscar campañas hoy: {e}")
         return
+    finally:
+        viejo = time.time() - 7 * 86400
+        est["cache_campanas"] = dict(list({k: v for k, v in cache.items() if v.get("leido", time.time()) > viejo}
+                                          .items())[-60:])
+        for v in est["cache_campanas"].values():
+            v.setdefault("leido", time.time())
     if not mejores:
-        publicar.telegram("Hoy no encontré campañas nuevas que encajen (stream o gaming, Instagram o TikTok).")
+        publicar.telegram("Hoy no encontré campañas nuevas que encajen con el bot (clips de streams que paguen en "
+                          "Instagram o TikTok, con presupuesto y un mínimo de vistas alcanzable).")
         return
     publicar.telegram("Campañas recomendadas de hoy (de mejor a peor). Si te unes a alguna, pega su enlace en "
                       "campanas.yml:\n\n" + "\n\n".join(f"{i + 1}. {campanas.resumen(c)}"
                                                         for i, (_, c) in enumerate(mejores)),
-                      [(f"{i + 1}. Abrir", c.get("campaignUrl")) for i, (_, c) in enumerate(mejores)])
+                      [(f"{i + 1}. Abrir", c.get("url")) for i, (_, c) in enumerate(mejores)])
 
 
 # ---------------------------------------------------------------- cuentas y reparto
@@ -247,13 +329,13 @@ def todas_las_cuentas(est):
 
 def cuentas_libres(est):
     """Cuentas que aún pueden publicar hoy, que no publicaron hace poco y sin clips esperando botón."""
-    max_dia = int(env_num("MAX_DIA_CUENTA", 3))
     separacion = env_num("INTERVALO_HORAS", 3) * 3600 * 0.8
     libres = []
     for c in todas_las_cuentas(est):
         if est.get("cuentas_mal", {}).get(c["clave"]) == hoy():
             continue
         mias = [p for p in est.get("publicaciones", []) if p.get("cuenta") == c["clave"]]
+        max_dia = limite_diario(est, c["clave"])
         esperando = sum(1 for p in est.get("pendientes", {}).values() if p.get("cuenta") == c["clave"])
         if esperando or sum(1 for p in mias if p["fecha"].startswith(hoy())) >= max_dia:
             continue
@@ -264,6 +346,19 @@ def cuentas_libres(est):
     return libres
 
 
+def limite_diario(est, clave):
+    """Cuentas nuevas empiezan suave: 1 clip al día la primera semana, 2 la segunda, luego MAX_DIA_CUENTA.
+    Publicar mucho desde el primer día en una cuenta recién creada es lo que más la expone a bloqueos."""
+    tope = int(env_num("MAX_DIA_CUENTA", 3))
+    if os.environ.get("RAMPA_CUENTAS_NUEVAS", "1") != "1":
+        return tope
+    primera = est.setdefault("primer_post", {}).get(clave)
+    if not primera:
+        return min(1, tope)
+    dias = (time.time() - primera) / 86400
+    return min(tope, 1 if dias < 7 else 2 if dias < 14 else tope)
+
+
 def orden_campanas(lista, est):
     """Primero la que menos se ha usado; a igualdad, la de más prioridad y la que mejor paga."""
     uso = est.get("uso_campanas", {})
@@ -271,12 +366,38 @@ def orden_campanas(lista, est):
 
 
 def texto_post(camp, clip):
-    aviso = camp.get("aviso", "#ad")
+    """Aviso primero, luego la descripción, el crédito y los hashtags/menciones obligatorios."""
+    aviso = camp.get("aviso") or "#ad"
     partes = [f"{aviso} {clip['descripcion'] or clip['gancho'].capitalize()}".strip()]
     if camp.get("credito"):
         partes.append(str(camp["credito"]))
-    partes.append(camp.get("hashtags", "#gta6 #gaming #clips"))
+    etiquetas = str(camp.get("hashtags", "#gta6 #gaming #clips")).split()
+    etiquetas = list(dict.fromkeys(list(camp.get("obligatorios") or []) + etiquetas))
+    partes.append(" ".join(etiquetas))
     return "\n\n".join(partes)
+
+
+def revisar_clip(camp, clip, texto, red):
+    """Última comprobación contra las reglas antes de publicar. Devuelve la lista de problemas."""
+    problemas = []
+    dur = clip["fin"] - clip["inicio"] + clip.get("extra_s", 0)
+    if camp.get("duracion_min") and dur < camp["duracion_min"]:
+        problemas.append(f"dura {dur:.0f} s y la campaña pide al menos {camp['duracion_min']:.0f} s")
+    if camp.get("duracion_max") and dur > camp["duracion_max"]:
+        problemas.append(f"dura {dur:.0f} s y la campaña permite hasta {camp['duracion_max']:.0f} s")
+    bajo = texto.lower()
+    for x in camp.get("obligatorios") or []:
+        if x.lower() not in bajo:
+            problemas.append(f"falta {x} en el texto")
+    if not texto.strip().lower().startswith((camp.get("aviso") or "#ad").lower()):
+        problemas.append("el aviso no va al principio del texto")
+    if not clip.get("aviso_en_video"):
+        problemas.append("el vídeo no lleva el aviso al inicio")
+    if red not in camp.get("redes", []):
+        problemas.append(f"la campaña no paga en {red}")
+    if camp.get("tarjeta_final") and not clip.get("con_tarjeta"):
+        problemas.append("falta la tarjeta final que pide la campaña")
+    return problemas
 
 
 def _error_cuenta(est, cta, e):
@@ -305,6 +426,7 @@ def publicar_y_avisar(est, cta, camp_url, camp_nombre, url_video, texto, gancho,
         "campana": camp_url, "url": enlace, "ref": ref, "gancho": gancho, **(extra or {})})
     uso = est.setdefault("uso_campanas", {})
     uso[camp_url] = uso.get(camp_url, 0) + 1
+    est.setdefault("primer_post", {}).setdefault(cta["clave"], time.time())
     guardar_estado(est)                  # anotado al momento: aunque algo falle después, no se repite
     limite = ahora() + timedelta(minutes=30)
     publicar.telegram(
@@ -334,9 +456,9 @@ def turno(forzar=False, prueba=False):
         if time.time() < est.get("siguiente_turno", 0):
             print("Aún no toca: siguiente turno", datetime.fromtimestamp(est["siguiente_turno"], TZ).strftime("%H:%M"))
             return est
-    lista = completar_con_detalles(lista_yml, est)
+    lista = completar_con_detalles(lista_yml, est, prueba=prueba)
     if not lista:
-        print("No hay campañas activas con material en campanas.yml")
+        print("No hay campañas listas (sin material, sin aprobar reglas o que no encajan).")
         return est
     if prueba:
         cuentas = [{"red": r, "nombre": "prueba", "clave": f"{r}:prueba"} for r in ("instagram", "tiktok")]
@@ -373,6 +495,11 @@ def turno(forzar=False, prueba=False):
             pendientes.remove(cta)
             texto = texto_post(camp, clip)
             extra = {"vod": vod["url"], "inicio": clip["inicio"]}
+            problemas = revisar_clip(camp, clip, texto, cta["red"])
+            if problemas:
+                publicar.telegram(f"No publico un clip de {camp['nombre']} porque no cumple las reglas: "
+                                  + "; ".join(problemas))
+                continue
             if prueba:
                 publicar.telegram_video(clip["archivo"],
                                         f"PRUEBA (no publicado) - {camp['nombre']}\nFormato: {clip['formato']}\n"
@@ -427,6 +554,16 @@ def botones():
             publicar.responder_boton(cb["id"], "No autorizado")
             continue
         accion, _, pid = (cb.get("data") or "").partition(":")
+        if accion == "reg":
+            rid, _, firma = pid.partition(":")
+            pend = est.get("reglas_pend", {}).get(rid)
+            if pend and pend.get("firma") == firma:
+                est.setdefault("reglas_ok", {})[pend["url"]] = firma
+                est["reglas_pend"].pop(rid, None)
+                publicar.responder_boton(cb["id"], "Reglas aprobadas: empiezo con esta campaña")
+            else:
+                publicar.responder_boton(cb["id"], "Esas reglas cambiaron; espera el resumen nuevo")
+            continue
         if accion == "env":
             for p in est.get("publicaciones", []):
                 if p.get("id") == pid:
@@ -518,12 +655,16 @@ def diagnostico():
     prueba("Zernio (TikTok)", lambda: ", ".join(c["nombre"] for c in publicar.cuentas_tiktok()) or "sin cuentas de TikTok")
     for c in publicar.cuentas_instagram():
         prueba(f"Instagram {c['nombre']}", lambda c=c: publicar.comprobar_instagram(c))
-    if os.environ.get("APIFY_TOKEN"):
-        prueba("Apify", lambda: f"{len(campanas.detalles([c['url'] for c in lista][:3]))} campaña(s) leída(s)"
-               if lista else "token presente (sin campañas que leer)")
+    if os.environ.get("CR_CORREO"):
+        import cr
+        prueba("Sesión de Content Rewards", lambda: "guardada" if cr.cargar_sesion() else
+               "aún no (corre 'explorar' para iniciarla con el código)")
     else:
-        res.append("--  Apify: sin APIFY_TOKEN (no busco campañas ni leo reglas)")
-    for c in completar_con_detalles(lista, est):
+        res.append("--  Content Rewards: sin CR_CORREO (leo solo lo público; las reglas bloqueadas no las veo)")
+    if lista:
+        prueba("Lectura de campañas", lambda: "; ".join(f"{d.get('nombre', u)}: {d.get('motivo', '')}"[:120]
+                                                        for u, d in campanas.detalles([c['url'] for c in lista][:2]).items()))
+    for c in completar_con_detalles(lista, est, prueba=True):
         prueba(f"Material de {c['nombre']}", lambda c=c: clips.probar_fuentes(c["fuentes"]))
     res.append(f"Modo: {modo()} | publicación {'activada' if os.environ.get('ACTIVAR_PUBLICACION') == '1' else 'APAGADA'}"
                f" | horario {env_num('HORA_INICIO', 10):g}-{env_num('HORA_FIN', 22):g} h")
