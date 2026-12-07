@@ -352,7 +352,7 @@ def limite_diario(est, clave):
     """Cuentas nuevas empiezan suave: 2 clips al día la primera semana, 3 la segunda, luego MAX_DIA_CUENTA.
     Publicar mucho desde el primer día en una cuenta recién creada es lo que más la expone a bloqueos."""
     tope = int(env_num("MAX_DIA_CUENTA", 5))
-    if os.environ.get("RAMPA_CUENTAS_NUEVAS", "1") != "1":
+    if os.environ.get("RAMPA_CUENTAS_NUEVAS", "0") != "1":
         return tope
     primera = est.setdefault("primer_post", {}).get(clave)
     if not primera:

@@ -67,7 +67,7 @@ su propia página de Facebook. El token es el de esa página, sacado con tu app 
 | `WHISPER_MODELO` | `small` | `base` es más rápido, `medium` más preciso |
 | `TIKTOK_CONTENIDO_COMERCIAL` | `brand_content` | Etiqueta de contenido de marca en TikTok (`none`, `brand_organic` o `brand_content`) |
 | `APROBAR_REGLAS` | `1` | Antes de publicar en una campaña nueva (o si cambian sus reglas) te pide aprobar el resumen |
-| `RAMPA_CUENTAS_NUEVAS` | `1` | Cuentas nuevas: 2 clips al día la 1ª semana, 3 la 2ª, luego `MAX_DIA_CUENTA` |
+| `RAMPA_CUENTAS_NUEVAS` | `0` | `0` = 5 clips por cuenta desde el primer día. `1` = rampa: 2 la 1ª semana, 3 la 2ª, luego `MAX_DIA_CUENTA` |
 | `VISTAS_ESPERADAS` | `1500` | Vistas típicas de tus clips; sirve para descartar campañas con un mínimo de vistas inalcanzable |
 
 ## Lo que hace solo
@@ -98,7 +98,7 @@ su propia página de Facebook. El token es el de esa página, sacado con tu app 
 
 **Publicar sin riesgos**
 - Cada clip va a una sola cuenta y una sola campaña; nunca repite un tramo.
-- Cuentas nuevas empiezan suave (rampa de 3 semanas).
+- 5 clips al día por cuenta desde el primer día (rampa opcional con `RAMPA_CUENTAS_NUEVAS=1`).
 - TikTok se publica marcado como contenido de marca.
 - Botones en Telegram: "Ya lo envié", recordatorio a los 20 min y enlace de TikTok cuando llega tarde.
 - Si un token vence, aparta esa cuenta hasta el día siguiente y te avisa una vez.
