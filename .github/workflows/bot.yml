@@ -10,9 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       modo:
-        description: 'prueba = clips a Telegram sin publicar | forzar = turno ya | diagnostico = probar conexiones | buscar = campañas'
+        description: 'prueba = clips a Telegram sin publicar | diagnostico = probar conexiones | explorar = entrar a Content Rewards y mandar capturas | forzar = turno ya | buscar = campañas'
         type: choice
-        options: [prueba, diagnostico, forzar, buscar, turno]
+        options: [prueba, diagnostico, explorar, forzar, buscar, turno]
         default: prueba
 
 permissions:
@@ -34,6 +34,8 @@ env:
   TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
   ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
   IG_CUENTAS: ${{ secrets.IG_CUENTAS }}
+  CR_CORREO: ${{ secrets.CR_CORREO }}
+  CR_LLAVE: ${{ secrets.CR_LLAVE }}
 
 jobs:
   turno:
@@ -84,6 +86,12 @@ jobs:
           curl -fsSL -o recursos/Anton-Regular.ttf https://github.com/google/fonts/raw/main/ofl/anton/Anton-Regular.ttf || echo "Sin Anton: se usa otra letra"
           curl -fsSL -o recursos/caras.onnx https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx || echo "Sin YuNet: se usa el detector clásico"
 
+      - name: Navegador para Content Rewards
+        if: steps.toca.outputs.si == '1' && env.CR_CORREO != ''
+        run: |
+          python -m pip install -q playwright cryptography
+          python -m playwright install --with-deps chromium > /dev/null
+
       - uses: denoland/setup-deno@v2
         if: steps.toca.outputs.si == '1'
         with:
@@ -109,6 +117,8 @@ jobs:
             forzar)      python -u bot.py --forzar ;;
             buscar)      python -u bot.py --buscar ;;
             diagnostico) python -u bot.py --diagnostico ;;
+            explorar)    git config user.name "bot-clips"; git config user.email "bot-clips@users.noreply.github.com"
+                         python -u cr.py --explorar ;;
             *)           python -u bot.py ;;
           esac
 

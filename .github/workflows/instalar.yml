@@ -32,7 +32,7 @@ jobs:
           zips = sorted(pathlib.Path('.').glob('*.zip'), key=lambda p: p.stat().st_mtime)
           if not zips:
               raise SystemExit('No hay ZIP')
-          permitidos = {'bot.py', 'clips.py', 'publicar.py', 'campanas.py', 'requirements.txt', 'README.md'}
+          permitidos = {'bot.py', 'clips.py', 'publicar.py', 'campanas.py', 'cr.py', 'requirements.txt', 'README.md'}
           flujos = {'.github/workflows/bot.yml', '.github/workflows/instalar.yml'}
           con_flujos = os.environ['CON_WORKFLOWS'] == '1'
           for z in zips:

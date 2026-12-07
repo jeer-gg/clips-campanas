@@ -76,7 +76,7 @@ def guardar_estado(est, ruta=ESTADO):
 def fusionar(a, b):
     """Une dos versiones del estado (el turno y los botones guardan a la vez sin pisarse)."""
     r = copy.deepcopy(a)
-    for k in ("siguiente_turno", "telegram_offset"):
+    for k in ("siguiente_turno", "telegram_offset", "esperando_codigo"):
         r[k] = max(a.get(k, 0), b.get(k, 0))
     for k in ("ultima_busqueda", "resumen_dia"):
         r[k] = max(a.get(k, ""), b.get(k, ""))
@@ -129,6 +129,8 @@ def guardar_en_git():
         guardar_estado(local)
         subprocess.run(["git", "reset", "-q", "--mixed", f"origin/{rama}"], check=False)   # solo se sube estado.json
         subprocess.run(["git", "add", "estado.json"], check=True)
+        if os.path.exists(os.path.join(AQUI, "sesion.enc")):
+            subprocess.run(["git", "add", "sesion.enc"], check=True)     # cifrada con tu CR_LLAVE
         if subprocess.run(["git", "diff", "--cached", "--quiet"]).returncode == 0:
             return
         subprocess.run(["git", "commit", "-q", "-m", "estado [skip ci]"], check=True)
@@ -413,7 +415,10 @@ def botones():
     est = cargar_estado()
     chat = str(os.environ.get("TELEGRAM_CHAT_ID", ""))
     cuentas = None
-    for up in publicar.actualizaciones(est.get("telegram_offset", 0)):
+    esperando = time.time() - est.get("esperando_codigo", 0) < 15 * 60
+    if esperando:
+        print("Esperando tu código de Content Rewards: no leo Telegram para no quitárselo.")
+    for up in ([] if esperando else publicar.actualizaciones(est.get("telegram_offset", 0))):
         est["telegram_offset"] = up["update_id"] + 1
         cb = up.get("callback_query")
         if not cb:

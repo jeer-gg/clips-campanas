@@ -264,7 +264,7 @@ def actualizaciones(offset):
         return []
     try:
         r = requests.get(_tg("getUpdates"), timeout=40,
-                         params={"offset": offset, "timeout": 0, "allowed_updates": json.dumps(["callback_query"])})
+                         params={"offset": offset, "timeout": 0, "allowed_updates": json.dumps(["callback_query", "message"])})
         return r.json().get("result", []) if r.status_code == 200 else []
     except (requests.RequestException, ValueError):
         return []
