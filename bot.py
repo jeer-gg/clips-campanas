@@ -17,6 +17,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -274,6 +275,17 @@ def completar_con_detalles(lista, est, prueba=False):
                            "'fuentes', el canal de Twitch, Kick o YouTube (o el vídeo de Drive) que pide la campaña.",
                            [("Ver campaña", c["url"])])
             continue
+        # solo se puede cortar lo que la campaña nombra: avisar si tus fuentes no coinciden con las suyas
+        suyas = {re.sub(r"https?://(www\.)?", "", u).split("?")[0].rstrip("/").lower() for u in d.get("fuentes") or []}
+        mias = {re.sub(r"https?://(www\.)?", "", u).split("?")[0].rstrip("/").lower() for u in c.get("fuentes") or []}
+        if suyas and mias and not any(m.startswith(x) or x.startswith(m) for m in mias for x in suyas):
+            avisar_una_vez(est, "fuentes_" + c["url"], f"Ojo: en campanas.yml pusiste para {c['nombre']} fuentes que no "
+                           "coinciden con el material que nombra la campaña. Los clips de streams que la campaña no "
+                           "nombra no se pagan. Revisa 'fuentes'.", [("Ver campaña", c["url"])], nunca_repetir=True)
+        if d and d.get("reglas_visibles") is False and os.environ.get("CR_CORREO"):
+            avisar_una_vez(est, "sesion_cr", "No pude ver los requisitos de tus campañas: tu sesión de Content Rewards "
+                           "venció o no existe. Corre el workflow con 'explorar' para iniciarla de nuevo (te pido el "
+                           "código por aquí).")
         firma = _firma_reglas(c)
         if (not prueba and os.environ.get("APROBAR_REGLAS", "1") == "1"
                 and est.get("reglas_ok", {}).get(c["url"]) != firma):

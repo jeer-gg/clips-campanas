@@ -606,7 +606,7 @@ WrapStyle: 0
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
 Style: Gancho,Anton,92,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,0,0,3,18,0,5,110,110,0,1
 Style: Sub,Anton,112,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,7,3,5,60,60,0,1
-Style: Aviso,Anton,40,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,3,8,0,9,40,40,40,1
+Style: Aviso,Anton,62,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,1,0,3,12,0,7,40,40,40,1
 Style: Fijo,Anton,46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,3,10,0,2,60,60,150,1
 
 [Events]
@@ -616,6 +616,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if gancho:
         ev.append(f"Dialogue: 2,{_ass_t(0)},{_ass_t(dur)},Gancho,,0,0,0,,{{\\pos({ANCHO // 2},{y_gancho})}}{_limpio(gancho)}")
     if aviso:
+        # aviso de publicidad bien visible (caja blanca, arriba a la izquierda) en los primeros 4 s
         ev.append(f"Dialogue: 3,{_ass_t(0)},{_ass_t(min(4.0, dur))},Aviso,,0,0,0,,{_limpio(aviso)}")
     if texto_fijo:
         ev.append(f"Dialogue: 3,{_ass_t(0)},{_ass_t(dur)},Fijo,,0,0,0,,{_limpio(texto_fijo)}")
