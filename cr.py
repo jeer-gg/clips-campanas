@@ -224,9 +224,25 @@ class Cuenta:
         except Exception:
             pass
 
+    def _pausa(self, a=1.2, b=3.5):
+        """Pausas de persona entre pasos (nada de clics instantáneos en ráfaga)."""
+        import random
+        self.page.wait_for_timeout(int(random.uniform(a, b) * 1000))
+
     def _ir(self, url):
         self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
         self.page.wait_for_timeout(5000)
+        self._pausa(1, 3)
+        try:
+            self.page.mouse.wheel(0, 600)            # baja un poco, como quien lee la campaña
+            self._pausa(0.8, 2)
+        except Exception:
+            pass
+
+    @staticmethod
+    def ensayo():
+        """CR_ENSAYO=1: hace todo menos el último clic y te manda la captura para comprobar que acierta."""
+        return os.environ.get("CR_ENSAYO", "1") == "1"
 
     def _boton(self, patron, dentro_de=None):
         zona = dentro_de or self.page
@@ -258,10 +274,17 @@ class Cuenta:
             if self._boton(r"apply|request"):
                 raise ErrorCR("esta campaña pide solicitud: no me uno solo")
             raise ErrorCR("no encontré el botón para unirme")
+        if self.ensayo():
+            b.scroll_into_view_if_needed()
+            self.captura(f"ENSAYO: aquí me uniría a la campaña ({url}). ¿Es el botón correcto? "
+                         "Si todo se ve bien, pon la variable CR_ENSAYO en 0.")
+            raise ErrorCR("modo ensayo: no me uní")
+        self._pausa()
         b.click()
         self.page.wait_for_timeout(3000)
         d = self._dialogo()
         self._marcar_casillas(d)
+        self._pausa()
         ok = self._boton(r"^\s*(join|confirm|continue|accept|agree|i agree)\b", d)
         if ok and d is not self.page:
             ok.click()
@@ -283,13 +306,20 @@ class Cuenta:
         campo = d.locator("input[type=url], input[placeholder*=link i], input[placeholder*=url i], "
                           "input[name*=url i], input[name*=link i], textarea, input[type=text]").first
         campo.wait_for(timeout=15000)
-        campo.fill(url_post)
-        self.page.wait_for_timeout(1500)
+        self._pausa(0.8, 2)
+        campo.click()
+        campo.type(url_post, delay=35)
+        self._pausa(1, 2.5)
         # a veces hay que elegir la cuenta o la red en un desplegable: el post ya dice cuál es
         self._marcar_casillas(d)
         ok = self._boton(r"^\s*(submit|confirm|send|continue)\b", d)
         if not ok:
             raise ErrorCR("no encontré el botón para confirmar el envío")
+        if self.ensayo():
+            self.captura(f"ENSAYO: así quedaría el envío de {url_post}. Si el enlace y las casillas están bien, "
+                         "pon la variable CR_ENSAYO en 0. Este lo envías tú.")
+            raise ErrorCR("modo ensayo: no lo envié")
+        self._pausa()
         ok.click()
         self.page.wait_for_timeout(6000)
         texto = self.page.inner_text("body")[:20000]

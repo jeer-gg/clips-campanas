@@ -390,7 +390,8 @@ def unirse_a_mejores(est, mejores, mias):
     """Se une a las mejores campañas abiertas hasta tener CAMPANAS_MAX activas."""
     autos = est.setdefault("auto_campanas", {})
     activas = len(set(mias) | set(autos))
-    hueco = int(env_num("CAMPANAS_MAX", 4)) - activas
+    # como mucho 2 campañas nuevas al día: unirse a muchas de golpe no lo hace una persona
+    hueco = min(int(env_num("CAMPANAS_MAX", 4)) - activas, int(env_num("UNIRSE_MAX_DIA", 2)))
     hechas = []
     for puntos, info in mejores:
         if hueco <= 0:

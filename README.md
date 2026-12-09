@@ -59,6 +59,7 @@ su propia página de Facebook. El token es el de esa página, sacado con tu app 
 | Variable | Por defecto | Qué hace |
 |---|---|---|
 | `AUTOMATICO` | `1` | Con tu sesión de Content Rewards: se une solo a las mejores campañas abiertas (sin solicitud), publica y envía cada link a Content Rewards. Si un envío falla, te manda el link para que lo envíes tú. `0` = solo recomienda y tú te unes y envías |
+| `CR_ENSAYO` | `1` | Modo ensayo: en Content Rewards hace todo menos el último clic y te manda la captura. Cuando veas que acierta, ponlo en `0` |
 | `CAMPANAS_MAX` | `4` | Cuántas campañas activas a la vez (las tuyas de campanas.yml + las que el bot elige) |
 | `REDES` | `instagram` | Dónde publica el bot: `instagram`, o `instagram,tiktok` para volver a usar TikTok con Zernio. Solo elige campañas que paguen en esas redes |
 | `ACTIVAR_PUBLICACION` | `0` | `0` = no publica nada (solo busca campañas). `1` = trabaja |
