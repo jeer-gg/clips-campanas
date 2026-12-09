@@ -28,6 +28,8 @@ env:
   ACTIVAR_PUBLICACION: ${{ vars.ACTIVAR_PUBLICACION || '0' }}
   MODO_PUBLICACION: ${{ vars.MODO_PUBLICACION || 'auto' }}
   REDES: ${{ vars.REDES || 'instagram' }}
+  AUTOMATICO: ${{ vars.AUTOMATICO || '1' }}
+  CAMPANAS_MAX: ${{ vars.CAMPANAS_MAX || '4' }}
   GH_TOKEN: ${{ github.token }}
   WHISPER_MODELO: ${{ vars.WHISPER_MODELO || 'small' }}
   GEMINI_MODELO: ${{ vars.GEMINI_MODELO }}

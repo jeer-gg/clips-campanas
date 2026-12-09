@@ -44,6 +44,34 @@ def env_num(nombre, defecto):
         return float(defecto)
 
 
+def automatico():
+    """AUTOMATICO=1: elige y se une a campañas, publica y envía los links a Content Rewards solo."""
+    return os.environ.get("AUTOMATICO", "1") == "1" and bool(os.environ.get("CR_CORREO"))
+
+
+_CR = {"cuenta": None, "fallo": None}
+
+
+def cuenta_cr(est):
+    """Navegador con tu sesión de Content Rewards, abierto una vez por turno (o None si no se puede)."""
+    if _CR["cuenta"] or _CR["fallo"]:
+        return _CR["cuenta"]
+    try:
+        import cr
+        _CR["cuenta"] = cr.Cuenta().__enter__()
+    except Exception as e:
+        _CR["fallo"] = str(e)
+        avisar_una_vez(est, "cr_auto", f"No puedo actuar solo en Content Rewards: {e}. Mientras tanto te mando "
+                       "los links para que los envíes tú.")
+    return _CR["cuenta"]
+
+
+def cerrar_cuenta_cr():
+    if _CR["cuenta"]:
+        _CR["cuenta"].__exit__(None, None, None)
+    _CR.update(cuenta=None, fallo=None)
+
+
 def modo():
     return "boton" if os.environ.get("MODO_PUBLICACION", "auto").strip().lower().startswith("bot") else "auto"
 
@@ -82,8 +110,22 @@ def fusionar(a, b):
         r[k] = max(a.get(k, 0), b.get(k, 0))
     for k in ("ultima_busqueda", "resumen_dia"):
         r[k] = max(a.get(k, ""), b.get(k, ""))
-    for k in ("avisos", "cuentas_mal", "reglas_ok", "reglas_pend", "primer_post", "cache_campanas"):
-        r[k] = {**a.get(k, {}), **{x: max(v, a.get(k, {}).get(x, "")) for x, v in b.get(k, {}).items()}}
+    def _uno(x, y):
+        if x is None:
+            return y
+        if y is None:
+            return x
+        if isinstance(x, dict) or isinstance(y, dict):
+            return x if isinstance(x, dict) else y          # registros: gana la versión de este proceso
+        try:
+            return max(x, y)                                # fechas y números: el más nuevo
+        except TypeError:
+            return x
+    for k in ("avisos", "cuentas_mal", "reglas_ok", "reglas_pend", "primer_post", "cache_campanas", "auto_campanas"):
+        da, db = a.get(k) or {}, b.get(k) or {}
+        r[k] = {x: _uno(da.get(x), db.get(x)) for x in {**db, **da}}
+    r["primer_post"] = {x: min(v for v in (a.get("primer_post", {}).get(x), b.get("primer_post", {}).get(x)) if v)
+                        for x in r["primer_post"]}
     r["uso_campanas"] = {x: max(a.get("uso_campanas", {}).get(x, 0), b.get("uso_campanas", {}).get(x, 0))
                          for x in {**a.get("uso_campanas", {}), **b.get("uso_campanas", {})}}
     det = dict(a.get("detalles", {}))
@@ -178,6 +220,10 @@ def cargar_campanas(est):
         if isinstance(c.get("plataformas"), str):
             c["plataformas"] = [c["plataformas"]]
         lista.append(c)
+    vistas = {c["url"] for c in lista}
+    for url, a in (est.get("auto_campanas") or {}).items():         # campañas a las que el bot se unió solo
+        if url not in vistas:
+            lista.append({"url": url, "nombre": a.get("nombre") or url.split("/")[-1], "auto": True})
     return lista
 
 
@@ -231,15 +277,18 @@ def completar_con_detalles(lista, est, prueba=False):
         d = det.get(c["url"], {})
         r = d.get("reglas") or {}
         if d.get("aceptando") is False:
+            (est.get("auto_campanas") or {}).pop(c["url"], None)
             avisar_una_vez(est, "fin_" + c["url"], f"La campaña {c['nombre']} no está aceptando clips (terminó, "
                            "pausada o sin presupuesto). La salto.", [("Ver campaña", c["url"])], nunca_repetir=True)
             continue
         if d.get("tipo") and (d.get("tipo") != "clipping" or d.get("encaja_con_bot") is False) and not c.get("forzar"):
+            (est.get("auto_campanas") or {}).pop(c["url"], None)
             avisar_una_vez(est, "noencaja_" + c["url"], f"La campaña {c['nombre']} no encaja con el bot: "
                            f"{d.get('motivo') or d.get('tipo')}. No hago clips para ella (pon forzar: true en "
                            "campanas.yml si quieres intentarlo igual).", [("Ver campaña", c["url"])], nunca_repetir=True)
             continue
         if r.get("pruebas_manuales") and not c.get("permitir_pruebas"):
+            (est.get("auto_campanas") or {}).pop(c["url"], None)
             avisar_una_vez(est, "pruebas_" + c["url"], f"La campaña {c['nombre']} pide pruebas manuales (capturas "
                            "de estadísticas o demografía) que el bot no puede mandar. La salto; pon permitir_pruebas: "
                            "true en campanas.yml si tú las vas a enviar.", [("Ver campaña", c["url"])], nunca_repetir=True)
@@ -256,6 +305,7 @@ def completar_con_detalles(lista, est, prueba=False):
         c["redes"] = [x.lower() for x in (c.get("plataformas") or campanas.redes_que_pagan(d, activas)
                                          or (activas if not d.get("tarifas") else [])) if x.lower() in activas]
         if not c["redes"]:
+            (est.get("auto_campanas") or {}).pop(c["url"], None)
             avisar_una_vez(est, "redes_" + c["url"], f"La campaña {c['nombre']} no paga en "
                            f"{' ni '.join(activas)}, que es donde publica el bot. La salto.",
                            [("Ver campaña", c["url"])], nunca_repetir=True)
@@ -293,7 +343,7 @@ def completar_con_detalles(lista, est, prueba=False):
                            "venció o no existe. Corre el workflow con 'explorar' para iniciarla de nuevo (te pido el "
                            "código por aquí).")
         firma = _firma_reglas(c)
-        if (not prueba and os.environ.get("APROBAR_REGLAS", "1") == "1"
+        if (not prueba and not automatico() and os.environ.get("APROBAR_REGLAS", "1") == "1"
                 and est.get("reglas_ok", {}).get(c["url"]) != firma):
             rid = hashlib.sha1(c["url"].encode()).hexdigest()[:8]
             est.setdefault("reglas_pend", {})[rid] = {"url": c["url"], "firma": firma}
@@ -327,10 +377,48 @@ def busqueda_diaria(est, mias, forzar=False):
         publicar.telegram("Hoy no encontré campañas nuevas que encajen con el bot (clips de streams que paguen en "
                           f"{' o '.join(publicar.redes_activas())}, con presupuesto y un mínimo de vistas alcanzable).")
         return
+    if automatico():
+        unirse_a_mejores(est, mejores, mias)
+        return
     publicar.telegram("Campañas recomendadas de hoy (de mejor a peor). Si te unes a alguna, pega su enlace en "
                       "campanas.yml:\n\n" + "\n\n".join(f"{i + 1}. {campanas.resumen(c, tuple(publicar.redes_activas()))}"
                                                         for i, (_, c) in enumerate(mejores)),
                       [(f"{i + 1}. Abrir", c.get("url")) for i, (_, c) in enumerate(mejores)])
+
+
+def unirse_a_mejores(est, mejores, mias):
+    """Se une a las mejores campañas abiertas hasta tener CAMPANAS_MAX activas."""
+    autos = est.setdefault("auto_campanas", {})
+    activas = len(set(mias) | set(autos))
+    hueco = int(env_num("CAMPANAS_MAX", 4)) - activas
+    hechas = []
+    for puntos, info in mejores:
+        if hueco <= 0:
+            break
+        if info.get("requiere_solicitud") or info["url"] in autos:
+            continue
+        cu = cuenta_cr(est)
+        if not cu:
+            break
+        try:
+            r = cu.unirse(info["url"])
+        except Exception as e:
+            print(f"[unirse] {info['url']}: {e}")
+            continue
+        autos[info["url"]] = {"nombre": info.get("nombre"), "unido": time.time(), "puntos": puntos}
+        est.setdefault("detalles", {})[info["url"]] = dict(info, leido=time.time())
+        hechas.append(f"{campanas.resumen(info, tuple(publicar.redes_activas()))}" + (" (ya estabas dentro)" if r == "ya" else ""))
+        hueco -= 1
+    if hechas:
+        publicar.telegram("Me uní a estas campañas y empiezo a hacer clips para ellas:\n\n" + "\n\n".join(hechas))
+    elif _CR["fallo"] and mejores:          # sin sesión: al menos te las recomiendo para que te unas tú
+        publicar.telegram("No pude unirme solo (sesión de Content Rewards). Estas son las mejores de hoy; si te "
+                          "unes, pega su enlace en campanas.yml:\n\n" + "\n\n".join(
+                              f"{i + 1}. {campanas.resumen(c, tuple(publicar.redes_activas()))}"
+                              for i, (_, c) in enumerate(mejores)),
+                          [(f"{i + 1}. Abrir", c.get("url")) for i, (_, c) in enumerate(mejores)])
+    elif hueco > 0 and not mejores:
+        publicar.telegram("Hoy no encontré campañas nuevas que encajen para unirme.")
 
 
 # ---------------------------------------------------------------- cuentas y reparto
@@ -451,6 +539,25 @@ def publicar_y_avisar(est, cta, camp_url, camp_nombre, url_video, texto, gancho,
     uso[camp_url] = uso.get(camp_url, 0) + 1
     est.setdefault("primer_post", {}).setdefault(cta["clave"], time.time())
     guardar_estado(est)                  # anotado al momento: aunque algo falle después, no se repite
+    if automatico() and enlace:
+        cu = cuenta_cr(est)
+        if cu:
+            try:
+                confirmacion = cu.enviar(camp_url, enlace)
+                for p in est["publicaciones"]:
+                    if p["id"] == pid:
+                        p["enviado"] = True
+                        p["enviado_auto"] = True
+                guardar_estado(est)
+                publicar.telegram(f"Publicado y enviado a Content Rewards: {cta['red']} @{cta['nombre']}\n"
+                                  f"{camp_nombre}\n\"{gancho}\"\n{enlace}\n({confirmacion})",
+                                  [("Abrir post", enlace)])
+                return True
+            except Exception as e:
+                try:
+                    cu.captura(f"No pude enviar este clip solo: {e}")
+                except Exception:
+                    pass
     limite = ahora() + timedelta(minutes=30)
     publicar.telegram(
         f"Publicado en {cta['red']} @{cta['nombre']}\n{camp_nombre}\n\"{gancho}\"\n\n"
@@ -719,5 +826,6 @@ if __name__ == "__main__":
         else:
             est = turno(forzar="--forzar" in sys.argv, prueba="--prueba" in sys.argv)
     finally:
+        cerrar_cuenta_cr()
         if est is not None:
             guardar_estado(est)

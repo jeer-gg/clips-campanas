@@ -187,6 +187,125 @@ def _offset_actual():
         return 0
 
 
+# ---------------------------------------------------------------- acciones automáticas
+
+class SinSesion(ErrorCR):
+    pass
+
+
+class Cuenta:
+    """Navegador con tu sesión abierta durante un turno (unirse a campañas y enviar clips).
+    No pide código: si la sesión venció, lanza SinSesion y el bot te avisa para correr 'explorar'."""
+
+    def __enter__(self):
+        from playwright.sync_api import sync_playwright
+        self._pw = sync_playwright().start()
+        self.nav, self.ctx = abrir(self._pw)
+        self.page = self.ctx.new_page()
+        try:
+            valida = cargar_sesion() is not None and dentro(self.page)
+        except Exception as e:
+            self.__exit__(None, None, None)
+            raise ErrorCR(f"no pude abrir Content Rewards: {str(e)[:200]}")
+        if not valida:
+            self.__exit__(None, None, None)
+            raise SinSesion("tu sesión de Content Rewards venció o no existe: corre 'explorar' para iniciarla")
+        return self
+
+    def __exit__(self, *a):
+        try:
+            if cargar_sesion() is not None:
+                guardar_sesion(self.ctx.storage_state())
+        except Exception:
+            pass
+        try:
+            self.nav.close()
+            self._pw.stop()
+        except Exception:
+            pass
+
+    def _ir(self, url):
+        self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        self.page.wait_for_timeout(5000)
+
+    def _boton(self, patron, dentro_de=None):
+        zona = dentro_de or self.page
+        b = zona.get_by_role("button", name=re.compile(patron, re.I))
+        if not b.count():
+            b = zona.locator("a, [role=button]").filter(has_text=re.compile(patron, re.I))
+        return b.first if b.count() else None
+
+    def _marcar_casillas(self, zona):
+        for sel in ("input[type=checkbox]:not(:checked)", "[role=checkbox][aria-checked=false]"):
+            casillas = zona.locator(sel)
+            for i in range(min(casillas.count(), 6)):
+                try:
+                    casillas.nth(i).click(timeout=3000)
+                except Exception:
+                    pass
+
+    def _dialogo(self):
+        d = self.page.locator("[role=dialog], [aria-modal=true]")
+        return d.last if d.count() else self.page
+
+    def unirse(self, url):
+        """Únete a una campaña abierta. Devuelve 'ya' si ya estabas dentro o 'unido'."""
+        self._ir(url)
+        if self._boton(r"submit (a )?(video|clip|post)"):
+            return "ya"
+        b = self._boton(r"^\s*(join|join campaign|join now)\b")
+        if not b:
+            if self._boton(r"apply|request"):
+                raise ErrorCR("esta campaña pide solicitud: no me uno solo")
+            raise ErrorCR("no encontré el botón para unirme")
+        b.click()
+        self.page.wait_for_timeout(3000)
+        d = self._dialogo()
+        self._marcar_casillas(d)
+        ok = self._boton(r"^\s*(join|confirm|continue|accept|agree|i agree)\b", d)
+        if ok and d is not self.page:
+            ok.click()
+            self.page.wait_for_timeout(4000)
+        self._ir(url)
+        if not self._boton(r"submit (a )?(video|clip|post)"):
+            raise ErrorCR("pulsé unirme pero no aparece el botón de enviar clips")
+        return "unido"
+
+    def enviar(self, url_campana, url_post):
+        """Envía el link de un post a la campaña. Devuelve el texto de confirmación que muestra la web."""
+        self._ir(url_campana)
+        b = self._boton(r"submit (a )?(video|clip|post)")
+        if not b:
+            raise ErrorCR("no encontré el botón 'Submit' en la campaña (¿no estás unido?)")
+        b.click()
+        self.page.wait_for_timeout(3000)
+        d = self._dialogo()
+        campo = d.locator("input[type=url], input[placeholder*=link i], input[placeholder*=url i], "
+                          "input[name*=url i], input[name*=link i], textarea, input[type=text]").first
+        campo.wait_for(timeout=15000)
+        campo.fill(url_post)
+        self.page.wait_for_timeout(1500)
+        # a veces hay que elegir la cuenta o la red en un desplegable: el post ya dice cuál es
+        self._marcar_casillas(d)
+        ok = self._boton(r"^\s*(submit|confirm|send|continue)\b", d)
+        if not ok:
+            raise ErrorCR("no encontré el botón para confirmar el envío")
+        ok.click()
+        self.page.wait_for_timeout(6000)
+        texto = self.page.inner_text("body")[:20000]
+        mal = re.search(r"(already been submitted|not (linked|connected|verified)|older than|too old|"
+                        r"invalid (link|url)|error|failed|couldn.t|could not)[^\n]{0,120}", texto, re.I)
+        bien = re.search(r"(submitted|success|under review|pending review|received)[^\n]{0,80}", texto, re.I)
+        if mal:                                   # "already been submitted" también contiene "submitted"
+            raise ErrorCR("Content Rewards rechazó el envío: " + mal.group(0)[:200])
+        if not bien:
+            raise ErrorCR("no vi la confirmación del envío")
+        return bien.group(0)[:120]
+
+    def captura(self, texto):
+        _captura(self.page, texto)
+
+
 # ---------------------------------------------------------------- explorar
 
 def _enlaces(page):
