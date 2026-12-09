@@ -363,6 +363,12 @@ Prioriza: reacción fuerte del streamer (grito, risa, susto, enfado), algo inesp
 momentos graciosos o polémicos, frases memorables.
 Descarta: charla tranquila, menús, pantallas de carga, publicidad, momentos que dependen de algo anterior,
 y cualquier cosa que incumpla las reglas de la campaña.
+Además escribes el APORTE PROPIO del editor, lo que hace que el clip no sea un simple repost:
+- "contexto": lo que el espectador NO sabe y necesita para que el momento pegue más (qué estaba intentando,
+  cuánto llevaba, qué había en juego). Nunca describas lo que ya se ve en pantalla.
+- "comentarios": 1 a 3 comentarios cortos del editor en momentos clave: un dato, una ironía, el remate, una
+  pregunta al público. Deben añadir algo; repetir lo que dice el streamer no vale.
+Nunca inventes hechos que no salgan del título del stream o de la transcripción.
 Responde solo con JSON válido."""
 
 
@@ -382,7 +388,10 @@ Elige hasta {n} candidatos (solo los que valgan la pena; si ninguno sirve, devue
 Para cada uno: {{"id", "puntuacion" (0-100 potencial viral), "ajuste_inicio" y "ajuste_fin" (segundos entre -8 y 8
 para empezar justo antes de la acción y cortar justo después del remate),
 "gancho" (MAYÚSCULAS, {lengua}, 3 a 7 palabras, nombra lo concreto que pasa o al streamer, nunca genérico como
-"THIS IS CRAZY", sin emojis), "descripcion" ({lengua}, 1 o 2 frases para el post, sin hashtags)}}.
+"THIS IS CRAZY", sin emojis), "descripcion" ({lengua}, 1 o 2 frases para el post que aporten opinión o contexto
+y terminen con una pregunta al público, sin hashtags),
+"contexto" ({lengua}, 3 a 9 palabras, se ve los 2 primeros segundos; "" si no hace falta),
+"comentarios" (lista de 1 a 3 {{"t": segundo del stream entre inicio y fin, "texto": {lengua}, 2 a 7 palabras}})}}.
 Devuelve un array JSON ordenado de mejor a peor."""
 
 
@@ -433,6 +442,14 @@ def _gancho_simple(c, camp):
     return "WAIT FOR IT..." if camp.get("idioma", "en") == "en" else "MIRA LO QUE PASA..."
 
 
+def _es_num(x):
+    try:
+        float(x)
+        return True
+    except (TypeError, ValueError):
+        return False
+
+
 def elegir_momentos(cands, n, vod, camp):
     """Gemini elige y escribe el gancho. Si Gemini falla, gana el que más puntúe."""
     try:
@@ -451,7 +468,11 @@ def elegir_momentos(cands, n, vod, camp):
                              "ai": max(-8.0, min(8.0, float(d.get("ajuste_inicio") or 0))),
                              "af": max(-8.0, min(8.0, float(d.get("ajuste_fin") or 0))),
                              "gancho": str(d.get("gancho", "")).strip().upper()[:70] or _gancho_simple(c, camp),
-                             "descripcion": str(d.get("descripcion", "")).strip()[:400]})
+                             "descripcion": str(d.get("descripcion", "")).strip()[:400],
+                             "contexto": str(d.get("contexto") or "").strip()[:80],
+                             "comentarios": [{"t": float(x.get("t")), "texto": str(x.get("texto", "")).strip()[:60]}
+                                             for x in (d.get("comentarios") or [])[:3]
+                                             if isinstance(x, dict) and x.get("texto") and _es_num(x.get("t"))]})
             if len(elegidos) >= n:
                 break
         return elegidos
@@ -592,7 +613,7 @@ def grupos_subtitulos(palabras, inicio, fin):
     return grupos
 
 
-def crear_ass(ruta, formato, gancho, palabras, inicio, dur, aviso="", texto_fijo=""):
+def crear_ass(ruta, formato, gancho, palabras, inicio, dur, aviso="", texto_fijo="", contexto="", comentarios=()):
     """Gancho en caja blanca con letras negras + subtítulos con la palabra que suena en amarillo."""
     y_gancho = CAM_ALTO if formato == "split" else int(ALTO * 0.2)
     y_subs = int(CAM_ALTO + JUEGO_ALTO * 0.56) if formato == "split" else int(ALTO * 0.68)
@@ -608,6 +629,8 @@ Style: Gancho,Anton,92,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,1
 Style: Sub,Anton,112,&H00FFFFFF,&H00FFFFFF,&H00000000,&H64000000,0,0,0,0,100,100,1,0,1,7,3,5,60,60,0,1
 Style: Aviso,Anton,62,&H00000000,&H00000000,&H00FFFFFF,&H00FFFFFF,0,0,0,0,100,100,1,0,3,12,0,7,40,40,40,1
 Style: Fijo,Anton,46,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,1,0,3,10,0,2,60,60,150,1
+Style: Contexto,Anton,74,&H00FFFFFF,&H00FFFFFF,&H00000000,&H00000000,0,0,0,0,100,100,1,0,3,22,0,5,90,90,0,1
+Style: Comentario,Anton,62,&H00000000,&H00000000,&H0000D4FF,&H0000D4FF,0,0,0,0,100,100,1,0,3,14,0,5,120,120,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -620,6 +643,24 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
         ev.append(f"Dialogue: 3,{_ass_t(0)},{_ass_t(min(4.0, dur))},Aviso,,0,0,0,,{_limpio(aviso)}")
     if texto_fijo:
         ev.append(f"Dialogue: 3,{_ass_t(0)},{_ass_t(dur)},Fijo,,0,0,0,,{_limpio(texto_fijo)}")
+    # aporte propio: contexto al principio y comentarios del editor en los momentos clave
+    y_aporte = CAM_ALTO + 230 if formato == "split" else int(ALTO * 0.44)
+    fin_contexto = 0.0
+    if contexto:
+        fin_contexto = min(2.4, dur - 1)
+        ev.append(f"Dialogue: 4,{_ass_t(0)},{_ass_t(fin_contexto)},Contexto,,0,0,0,,"
+                  f"{{\\pos({ANCHO // 2},{y_aporte})\\fad(0,200)}}{_limpio(contexto).upper()}")
+    ocupado = fin_contexto
+    for k, c in enumerate(sorted(comentarios or [], key=lambda x: x["t"])):
+        t0 = max(c["t"], ocupado + 0.3, 0.5)
+        if t0 > dur - 1.2:
+            break
+        t1 = min(t0 + 2.0, dur - 0.2)
+        giro = -3 if k % 2 else 3
+        ev.append(f"Dialogue: 4,{_ass_t(t0)},{_ass_t(t1)},Comentario,,0,0,0,,"
+                  f"{{\\pos({ANCHO // 2},{y_aporte})\\frz{giro}\\fscx70\\fscy70\\t(0,120,\\fscx100\\fscy100)}}"
+                  f"{_limpio(c['texto']).upper()}")
+        ocupado = t1
     for g in grupos_subtitulos(palabras, inicio, inicio + dur):
         fin_grupo = g[-1]["f"]
         for k, p in enumerate(g):
@@ -639,7 +680,8 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 
 # ---------------------------------------------------------------- 7. montaje
 
-def montar(video, desfase, dur, salida, gancho, palabras, inicio, aviso="", pico=None, texto_fijo="", tarjeta=None):
+def montar(video, desfase, dur, salida, gancho, palabras, inicio, aviso="", pico=None, texto_fijo="", tarjeta=None,
+           contexto="", comentarios=()):
     """Monta el clip. Devuelve (formato, segundos extra de la tarjeta final) o lanza ValueError si no sirve.
     Además del gancho y los subtítulos añade un zoom corto en el momento fuerte y una barra de progreso:
     ediciones propias que Instagram y TikTok piden para no tratar el clip como contenido reciclado."""
@@ -650,7 +692,7 @@ def montar(video, desfase, dur, salida, gancho, palabras, inicio, aviso="", pico
                "-of", "csv=p=0", video], 60).strip().split(",")
     w, h = int(out[0]), int(out[1])
     ass = salida[:-4] + ".ass"
-    crear_ass(ass, info["formato"], gancho, palabras, inicio, dur, aviso, texto_fijo)
+    crear_ass(ass, info["formato"], gancho, palabras, inicio, dur, aviso, texto_fijo, contexto, comentarios)
     esc = lambda p: os.path.abspath(p).replace("\\", "/").replace(":", "\\:").replace("'", "")
     zoom = ""
     if pico is not None and 1 < pico < dur - 1:
@@ -807,7 +849,10 @@ def _producir_de(vod, camp, n, carpeta, usados, dur):
             salida = os.path.join(carpeta, nombre + ".mp4")
             formato, extra = montar(tramo, desfase, fin - ini, salida, e["gancho"], c["palabras"], ini,
                                     camp.get("aviso") or "#ad", pico=c["pico"] - ini,
-                                    texto_fijo=camp.get("texto_pantalla") or "", tarjeta=tarjeta)
+                                    texto_fijo=camp.get("texto_pantalla") or "", tarjeta=tarjeta,
+                                    contexto=e.get("contexto", ""),
+                                    comentarios=[{"t": x["t"] - ini, "texto": x["texto"]} for x in e.get("comentarios", [])
+                                                 if ini <= x["t"] <= fin])
             _cwd_cleanup(tramo)
         except ValueError as malo:
             print(f"[clip] descartado ({malo})")

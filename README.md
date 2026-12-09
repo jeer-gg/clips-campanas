@@ -96,6 +96,7 @@ su propia página de Facebook. El token es el de esa página, sacado con tu app 
 - Descarta momentos con música de fondo (Content Rewards te hace responsable de los derechos).
 
 **Clips que no parezcan reciclados** (Instagram y TikTok quitan alcance al contenido sin edición propia)
+- Aporte propio en cada clip (para que no cuente como repost): la IA escribe un texto de contexto que se ve los primeros 2 segundos (lo que el espectador no sabe) y 1 a 3 comentarios del editor en los momentos clave (dato, ironía o pregunta al público). La descripción del post también da opinión y termina con una pregunta.
 - Formato vertical con cámara arriba y juego abajo, gancho, subtítulos palabra a palabra, zoom corto en
   el momento fuerte y barra de progreso.
 - Prioriza las grabaciones de los últimos 3 días: los momentos fuertes los cortan muchos en horas.
