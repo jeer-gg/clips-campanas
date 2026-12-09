@@ -27,6 +27,8 @@ env:
   CLIPS_POR_TURNO: ${{ vars.CLIPS_POR_TURNO || '10' }}
   ACTIVAR_PUBLICACION: ${{ vars.ACTIVAR_PUBLICACION || '0' }}
   MODO_PUBLICACION: ${{ vars.MODO_PUBLICACION || 'auto' }}
+  REDES: ${{ vars.REDES || 'instagram' }}
+  GH_TOKEN: ${{ github.token }}
   WHISPER_MODELO: ${{ vars.WHISPER_MODELO || 'small' }}
   GEMINI_MODELO: ${{ vars.GEMINI_MODELO }}
   MAX_HORAS_ANALISIS: ${{ vars.MAX_HORAS_ANALISIS || '6' }}

@@ -252,8 +252,14 @@ def completar_con_detalles(lista, est, prueba=False):
         reglas_txt += list(r.get("otras") or [])
         c["reglas"] = "\n".join(x for x in reglas_txt if x)
         c["fuentes"] = c.get("fuentes") or d.get("fuentes") or []
-        c["redes"] = [x.lower() for x in (c.get("plataformas") or campanas.redes_que_pagan(d)
-                                         or ["instagram", "tiktok"])]
+        activas = publicar.redes_activas()
+        c["redes"] = [x.lower() for x in (c.get("plataformas") or campanas.redes_que_pagan(d, activas)
+                                         or (activas if not d.get("tarifas") else [])) if x.lower() in activas]
+        if not c["redes"]:
+            avisar_una_vez(est, "redes_" + c["url"], f"La campaña {c['nombre']} no paga en "
+                           f"{' ni '.join(activas)}, que es donde publica el bot. La salto.",
+                           [("Ver campaña", c["url"])], nunca_repetir=True)
+            continue
         c["pago"] = campanas.tarifa_para(d, c["redes"]) if d else 0
         # duración: la tuya si la pusiste; si no, 30 s dentro de lo que pida la campaña
         dmin, dmax = campanas._num(r.get("duracion_min_s")), campanas._num(r.get("duracion_max_s"))
@@ -306,7 +312,8 @@ def busqueda_diaria(est, mias, forzar=False):
     est["ultima_busqueda"] = hoy()
     cache = est.setdefault("cache_campanas", {})
     try:
-        mejores = campanas.buscar(mias, n=int(env_num("CAMPANAS_EN_AVISO", 5)), previos=cache)
+        mejores = campanas.buscar(mias, n=int(env_num("CAMPANAS_EN_AVISO", 5)), previos=cache,
+                                  mis_redes=tuple(publicar.redes_activas()))
     except Exception as e:
         publicar.telegram(f"No pude buscar campañas hoy: {e}")
         return
@@ -318,10 +325,10 @@ def busqueda_diaria(est, mias, forzar=False):
             v.setdefault("leido", time.time())
     if not mejores:
         publicar.telegram("Hoy no encontré campañas nuevas que encajen con el bot (clips de streams que paguen en "
-                          "Instagram o TikTok, con presupuesto y un mínimo de vistas alcanzable).")
+                          f"{' o '.join(publicar.redes_activas())}, con presupuesto y un mínimo de vistas alcanzable).")
         return
     publicar.telegram("Campañas recomendadas de hoy (de mejor a peor). Si te unes a alguna, pega su enlace en "
-                      "campanas.yml:\n\n" + "\n\n".join(f"{i + 1}. {campanas.resumen(c)}"
+                      "campanas.yml:\n\n" + "\n\n".join(f"{i + 1}. {campanas.resumen(c, tuple(publicar.redes_activas()))}"
                                                         for i, (_, c) in enumerate(mejores)),
                       [(f"{i + 1}. Abrir", c.get("url")) for i, (_, c) in enumerate(mejores)])
 
@@ -329,11 +336,13 @@ def busqueda_diaria(est, mias, forzar=False):
 # ---------------------------------------------------------------- cuentas y reparto
 
 def todas_las_cuentas(est):
-    cuentas = publicar.cuentas_instagram()
-    try:
-        cuentas += publicar.cuentas_tiktok()
-    except Exception as e:
-        avisar_una_vez(est, "zernio_cuentas", f"No pude leer tus cuentas de TikTok en Zernio: {e}")
+    redes = publicar.redes_activas()
+    cuentas = publicar.cuentas_instagram() if "instagram" in redes else []
+    if "tiktok" in redes:
+        try:
+            cuentas += publicar.cuentas_tiktok()
+        except Exception as e:
+            avisar_una_vez(est, "zernio_cuentas", f"No pude leer tus cuentas de TikTok en Zernio: {e}")
     for c in cuentas:
         c["clave"] = f"{c['red']}:{c['nombre']}"
     return cuentas
@@ -475,7 +484,7 @@ def turno(forzar=False, prueba=False):
         print("No hay campañas listas (sin material, sin aprobar reglas o que no encajan).")
         return est
     if prueba:
-        cuentas = [{"red": r, "nombre": "prueba", "clave": f"{r}:prueba"} for r in ("instagram", "tiktok")]
+        cuentas = [{"red": r, "nombre": "prueba", "clave": f"{r}:prueba"} for r in publicar.redes_activas()]
     else:
         cuentas = cuentas_libres(est)[: int(env_num("CLIPS_POR_TURNO", 10))]
     if not cuentas:
@@ -521,9 +530,11 @@ def turno(forzar=False, prueba=False):
                 hechos += 1
                 continue
             try:
-                url_video = publicar.subir(clip["archivo"])
+                # Instagram sube el archivo directo a Meta; el modo botón y TikTok necesitan un enlace
+                url_video = publicar.alojar(clip["archivo"]) if (modo() == "boton" or cta["red"] != "instagram") \
+                    else clip["archivo"]
             except Exception as e:
-                publicar.telegram(f"No pude subir el clip de {camp['nombre']} a Zernio: {e}")
+                publicar.telegram(f"No pude preparar el clip de {camp['nombre']} para publicarlo: {e}")
                 continue
             if modo() == "boton":
                 pid = uuid.uuid4().hex[:10]
@@ -668,7 +679,10 @@ def diagnostico():
     lista = cargar_campanas(est)
     prueba("campanas.yml", lambda: f"{len(lista)} campaña(s) activa(s)")
     prueba("Gemini", lambda: "responde" if clips.gemini('Responde ["ok"]', "Responde solo JSON.") is not None else "")
-    prueba("Zernio (TikTok)", lambda: ", ".join(c["nombre"] for c in publicar.cuentas_tiktok()) or "sin cuentas de TikTok")
+    if "tiktok" in publicar.redes_activas():
+        prueba("Zernio (TikTok)", lambda: ", ".join(c["nombre"] for c in publicar.cuentas_tiktok()) or "sin cuentas de TikTok")
+    else:
+        res.append("--  TikTok apagado (REDES=" + ",".join(publicar.redes_activas()) + ")")
     for c in publicar.cuentas_instagram():
         prueba(f"Instagram {c['nombre']}", lambda c=c: publicar.comprobar_instagram(c))
     if os.environ.get("CR_CORREO"):

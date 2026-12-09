@@ -11,7 +11,7 @@ antes de 30 minutos.
 |---|---|
 | `bot.py` | Turnos, horario, reparto de cuentas, botones de Telegram, diagnóstico y memoria |
 | `clips.py` | Busca la grabación (Twitch, Kick, YouTube, Drive), elige momentos y monta el clip |
-| `publicar.py` | Instagram (tu app de Meta), TikTok (Zernio) y Telegram |
+| `publicar.py` | Instagram (tu app de Meta, subida directa a Meta), TikTok (Zernio, opcional) y Telegram |
 | `campanas.py` | Lee Content Rewards directo: busca las mejores campañas y convierte las reglas de las tuyas en ajustes |
 | `cr.py` | Tu sesión de Content Rewards (código por Telegram, guardada cifrada) y modo explorar |
 | `campanas.yml` | **Tus campañas.** Lo único que editas a mano |
@@ -35,7 +35,7 @@ antes de 30 minutos.
 |---|---|
 | `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` | El bot nuevo de Telegram y tu chat |
 | `GEMINI_API_KEY` | La misma de tus otros bots (admite varias separadas por coma) |
-| `ZERNIO_API_KEY` | zernio.com > Dashboard > API keys. Con dos cuentas de Zernio, pon las dos claves separadas por coma: `clave1,clave2` |
+| `ZERNIO_API_KEY` | Solo si usas TikTok (`REDES=instagram,tiktok`). zernio.com > Dashboard > API keys; varias claves separadas por coma |
 | `IG_CUENTAS` | Lista JSON de tus cuentas de Instagram (ver abajo) |
 | `CR_CORREO` | El correo de tu cuenta de Content Rewards |
 | `CR_LLAVE` | Una frase larga inventada; cifra tu sesión de Content Rewards |
@@ -58,6 +58,7 @@ su propia página de Facebook. El token es el de esa página, sacado con tu app 
 
 | Variable | Por defecto | Qué hace |
 |---|---|---|
+| `REDES` | `instagram` | Dónde publica el bot: `instagram`, o `instagram,tiktok` para volver a usar TikTok con Zernio. Solo elige campañas que paguen en esas redes |
 | `ACTIVAR_PUBLICACION` | `0` | `0` = no publica nada (solo busca campañas). `1` = trabaja |
 | `MODO_PUBLICACION` | `auto` | `auto` publica solo. `boton` te manda el clip y se publica cuando tocas "Publicar ahora" |
 | `HORA_INICIO`, `HORA_FIN` | `10`, `22` | Horario de publicación (hora de RD) |

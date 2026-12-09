@@ -1,4 +1,6 @@
-"""Publicación: Instagram con tu app de Meta y TikTok con Zernio. Avisos por Telegram.
+"""Publicación: Instagram con tu app de Meta (subida directa a Meta) y TikTok con Zernio. Avisos por Telegram.
+
+REDES (variable): redes donde trabaja el bot, p. ej. "instagram" o "instagram,tiktok".
 
 Instagram (secreto IG_CUENTAS, una lista JSON):
   [{"nombre": "gta_clips1", "ig_id": "1784...", "token": "TOKEN_DE_PAGINA"}, ...]
@@ -68,6 +70,27 @@ def cuentas_tiktok():
 def _clave(i):
     claves = claves_zernio()
     return claves[int(i or 0)] if claves and int(i or 0) < len(claves) else (claves or [None])[0]
+
+
+def redes_activas():
+    return [r.strip().lower() for r in os.environ.get("REDES", "instagram").split(",") if r.strip()]
+
+
+def alojar(archivo):
+    """Enlace público al clip para publicarlo más tarde (modo botón o TikTok).
+    Con Zernio usa su almacenamiento; sin Zernio, un release del propio repositorio (público)."""
+    if claves_zernio():
+        return subir(archivo)
+    repo, token = os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GH_TOKEN")
+    if not repo or not token:
+        raise ErrorPublicar("No hay dónde alojar el clip: falta ZERNIO_API_KEY o GH_TOKEN")
+    import subprocess
+    nombre = os.path.basename(archivo)
+    subprocess.run(["gh", "release", "view", "clips", "-R", repo], capture_output=True) \
+        .returncode == 0 or subprocess.run(["gh", "release", "create", "clips", "-R", repo, "--title", "Clips pendientes",
+                                            "--notes", "Clips esperando el botón Publicar"], check=True)
+    subprocess.run(["gh", "release", "upload", "clips", archivo, "-R", repo, "--clobber"], check=True)
+    return f"https://github.com/{repo}/releases/download/clips/{nombre}"
 
 
 def subir(archivo):
@@ -189,11 +212,35 @@ def _g(metodo, ruta, token, **datos):
     return j
 
 
-def publicar_instagram(cuenta, video_url, texto):
-    """Reel por la Content Publishing API: contenedor -> esperar -> publicar -> enlace."""
+def _subida_directa(tk, ig, video, texto):
+    """Subida reanudable de Meta: crea el contenedor y manda el vídeo a rupload.facebook.com
+    (desde el archivo del bot o desde un enlace). No hace falta Zernio ni alojar el vídeo."""
+    c = _g("POST", f"{ig}/media", tk, media_type="REELS", upload_type="resumable", caption=texto[:2200],
+           share_to_feed="true")
+    uri = c.get("uri") or f"https://rupload.facebook.com/ig-api-upload/{GRAPH.rsplit('/', 1)[1]}/{c['id']}"
+    cab = {"Authorization": f"OAuth {tk}"}
+    if os.path.exists(str(video)):
+        cab.update({"offset": "0", "file_size": str(os.path.getsize(video))})
+        with open(video, "rb") as f:
+            r = requests.post(uri, headers=cab, data=f, timeout=900)
+    else:
+        cab["file_url"] = video
+        r = requests.post(uri, headers=cab, timeout=300)
+    try:
+        j = r.json()
+    except ValueError:
+        j = {}
+    if r.status_code >= 400 or (isinstance(j, dict) and j.get("success") is False) or "error" in (j or {}):
+        msg = (j.get("debug_info") or j.get("error") or {}) if isinstance(j, dict) else {}
+        raise ErrorPublicar(f"Instagram subida: HTTP {r.status_code} {str(msg)[:200] or r.text[:200]}")
+    return c["id"]
+
+
+def publicar_instagram(cuenta, video, texto):
+    """Reel por la Content Publishing API: subida directa -> esperar -> publicar -> enlace.
+    'video' puede ser el archivo local del clip o un enlace público."""
     tk, ig = cuenta["token"], cuenta["ig_id"]
-    cont = _g("POST", f"{ig}/media", tk, media_type="REELS", video_url=video_url, caption=texto[:2200],
-              share_to_feed="true")["id"]
+    cont = _subida_directa(tk, ig, video, texto)
     for _ in range(30):                       # hasta 10 min de procesado
         time.sleep(20)
         estado = _g("GET", cont, tk, fields="status_code,status").get("status_code")
@@ -218,11 +265,13 @@ def comprobar_instagram(cuenta):
     return f"@{d.get('username', '?')} conectado, {usadas} publicaciones por API en las últimas 24 h"
 
 
-def publicar(cuenta, video_url, texto):
-    """Devuelve (enlace o None, id del post en Zernio si el enlace llegará más tarde)."""
+def publicar(cuenta, video, texto):
+    """video: archivo local o enlace. Devuelve (enlace o None, id en Zernio si el enlace llegará más tarde)."""
     if cuenta["red"] == "instagram":
-        return publicar_instagram(cuenta, video_url, texto), None
-    r = publicar_tiktok(cuenta, video_url, texto)
+        return publicar_instagram(cuenta, video, texto), None
+    if os.path.exists(str(video)):
+        video = subir(video)                        # TikTok por Zernio necesita un enlace
+    r = publicar_tiktok(cuenta, video, texto)
     return (None, r["pendiente"]) if isinstance(r, dict) else (r, None)
 
 

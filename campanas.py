@@ -221,10 +221,10 @@ def puntuar(info, mis_redes=("instagram", "tiktok")):
     return round(s, 3)
 
 
-def resumen(info):
-    redes = redes_que_pagan(info)
+def resumen(info, mis_redes=("instagram", "tiktok")):
+    redes = redes_que_pagan(info, mis_redes)
     queda = _num(info.get("presupuesto_total_usd")) - _num(info.get("presupuesto_gastado_usd"))
-    barra = minimo_vistas(info)
+    barra = minimo_vistas(info, redes or mis_redes)
     return (f"{info.get('nombre', 'Campaña')}\n"
             f"  ${tarifa_para(info, redes):.2f} por 1.000 vistas en {', '.join(redes) or '?'}"
             f" | mínimo {int(barra):,} vistas | tope ${_num(info.get('pago_maximo_usd')) or 0:.0f} por clip\n"
@@ -235,7 +235,7 @@ def resumen(info):
 
 # ---------------------------------------------------------------- lo que usa el bot
 
-def buscar(mias=(), n=5, previos=None, analizar_max=12):
+def buscar(mias=(), n=5, previos=None, analizar_max=12, mis_redes=("instagram", "tiktok")):
     """Las n mejores campañas que aún no tienes: [(puntos, info)]."""
     mias = {m.rstrip("/") for m in mias}
     previos = previos or {}
@@ -250,7 +250,7 @@ def buscar(mias=(), n=5, previos=None, analizar_max=12):
                 print(f"[campañas] {t['url']}: {e}")
                 continue
             previos[t["url"]] = info
-            resultados.append((puntuar(info), info))
+            resultados.append((puntuar(info, mis_redes), info))
     return sorted([r for r in resultados if r[0] > 0], key=lambda r: -r[0])[:n]
 
 
